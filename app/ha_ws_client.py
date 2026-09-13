@@ -53,6 +53,17 @@ class HAWebSocketClient:
     async def list_devices(self) -> list[dict]:
         return await self._call("config/device_registry/list")
 
+    async def get_error_log(self) -> list[dict]:
+        """Return Home Assistant's structured system/error log (the same
+        feed behind Settings -> System -> Logs), via the built-in system_log
+        integration's WebSocket command. Each entry: name (Python logger),
+        message (list of up to 5 recent message strings, newest last),
+        level, source ([file, line]), timestamp (unix time of the most
+        recent occurrence), first_occurred (unix time), exception (full
+        traceback text, if any), count (total occurrences). This is the
+        real error/traceback behind an otherwise-generic REST failure."""
+        return await self._call("system_log/list")
+
     async def get_device(self, device_id: str) -> dict:
         """Return the raw device registry entry (including `connections`,
         which carries the Zigbee IEEE address for ZHA devices) — unlike the

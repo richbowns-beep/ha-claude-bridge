@@ -373,6 +373,50 @@ async def reconfigure_device(device_id: str) -> dict:
     return {"device_id": device_id, "ieee": ieee, "result": result}
 
 
+@mcp.tool()
+async def get_error_log(search: str | None = None, limit: int = 20) -> list[dict]:
+    """Get Home Assistant's structured system/error log (Settings -> System
+    -> Logs in the UI) directly — no browser needed. Use this whenever a
+    tool call here fails without enough detail to diagnose (e.g.
+    call_service returning a bare/empty error, or a generic "400: Bad
+    Request"): the real underlying error and full traceback almost always
+    show up here.
+
+    Each entry has:
+    - name: the Python logger, e.g. "homeassistant.components.zha.helpers"
+    - message: list of up to 5 recent message strings logged under this entry
+    - level: "ERROR" or "WARNING"
+    - source: [file, line], e.g. ["components/zha/helpers.py", 1433]
+    - timestamp: unix time of the most recent occurrence
+    - first_occurred: unix time it first appeared
+    - exception: the full traceback text, if any (usually the useful part)
+    - count: how many times this exact entry has recurred
+
+    Args:
+        search: case-insensitive substring match against name, message,
+            source, or exception (e.g. "zha", "timeout", an entity_id).
+        limit: max entries to return, most recent first (default 20).
+    """
+    entries = await get_ws_client().get_error_log()
+
+    def _haystack(e: dict) -> str:
+        source = e.get("source") or []
+        parts = [
+            e.get("name") or "",
+            " ".join(e.get("message") or []),
+            e.get("exception") or "",
+            " ".join(str(part) for part in source),
+        ]
+        return " ".join(parts).lower()
+
+    if search:
+        needle = search.lower()
+        entries = [e for e in entries if needle in _haystack(e)]
+
+    entries = sorted(entries, key=lambda e: e.get("timestamp") or 0, reverse=True)
+    return entries[:limit]
+
+
 app = protect(mcp.streamable_http_app())
 
 
