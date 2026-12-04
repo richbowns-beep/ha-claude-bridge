@@ -30,6 +30,12 @@ write automation/scene definitions on your behalf.
   dead/leftover devices, understanding what an automation's "device
   action" actually points at, and cleaning up entries that have gone
   stale (e.g. after a Zigbee device is re-paired or removed).
+- `rename_device` — rename a device and/or move it to another area (the
+  device page's "Edit" button). Entity IDs are left alone, so nothing that
+  uses them breaks.
+- `rename_entity` — change an entity's friendly name and/or entity_id. A new
+  entity_id is **not** carried into automations, scenes or dashboards that
+  use the old one; Claude is told to check for those first.
 
 Every write tool applies immediately to your real devices — there's no
 staging/approval step inside the bridge itself. Claude has been instructed

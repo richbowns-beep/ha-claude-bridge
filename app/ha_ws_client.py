@@ -77,6 +77,21 @@ class HAWebSocketClient:
     async def list_registry_entities(self) -> list[dict]:
         return await self._call("config/entity_registry/list")
 
+    async def update_device(self, device_id: str, **changes: Any) -> dict:
+        """Update a device registry entry (e.g. name_by_user, area_id) —
+        the same call the HA UI's device "Edit" dialog makes."""
+        result = await self._call(
+            "config/device_registry/update", device_id=device_id, **changes
+        )
+        return result
+
+    async def update_entity(self, entity_id: str, **changes: Any) -> dict:
+        """Update an entity registry entry (e.g. name, new_entity_id) —
+        the same call the HA UI's entity settings dialog makes."""
+        return await self._call(
+            "config/entity_registry/update", entity_id=entity_id, **changes
+        )
+
     async def remove_device(self, device_id: str) -> dict:
         """Remove a device from the registry by detaching it from every
         config entry it belongs to. This is how the HA UI's "Delete device"

@@ -349,6 +349,76 @@ async def remove_device(device_id: str) -> dict:
 
 
 @mcp.tool()
+async def rename_device(
+    device_id: str, name: str | None = None, area_id: str | None = None
+) -> dict:
+    """Rename a device and/or move it to another area — the same as the
+    pencil/"Edit" button on a device's page in the HA UI. Only the device's
+    display name changes; its entity_ids are left as they are, so
+    automations, scenes and dashboards that use them keep working (use
+    rename_entity to change an entity_id). Confirm the device and the new
+    name/area with the user in plain language first (find the device_id
+    with list_devices).
+
+    Args:
+        device_id: from list_devices.
+        name: new display name. Pass "" to clear the custom name and go
+            back to the integration's default name. Omit to leave unchanged.
+        area_id: area to move the device to (e.g. "hallway"). Pass "" to
+            unassign it from any area. Omit to leave unchanged.
+    """
+    changes: dict[str, Any] = {}
+    if name is not None:
+        changes["name_by_user"] = name or None
+    if area_id is not None:
+        changes["area_id"] = area_id or None
+    if not changes:
+        raise ValueError("Nothing to change: pass name and/or area_id.")
+    result = await get_ws_client().update_device(device_id, **changes)
+    return {
+        "id": result.get("id"),
+        "name": result.get("name_by_user") or result.get("name"),
+        "area_id": result.get("area_id"),
+    }
+
+
+@mcp.tool()
+async def rename_entity(
+    entity_id: str, name: str | None = None, new_entity_id: str | None = None
+) -> dict:
+    """Rename an entity's friendly name and/or change its entity_id — the
+    same as an entity's settings dialog in the HA UI. Changing the
+    entity_id breaks any automation, scene, script or dashboard that refers
+    to the old one (HA does not update them), so check get_automation /
+    get_scene for references and tell the user before doing it. Confirm
+    with the user in plain language first.
+
+    Args:
+        entity_id: the current entity_id (e.g. "switch.kitchen_plug").
+        name: new friendly name. Pass "" to clear it and fall back to the
+            device's name. Omit to leave unchanged.
+        new_entity_id: new entity_id, same domain (e.g. "switch.stair_lights").
+            Omit to leave unchanged.
+    """
+    changes: dict[str, Any] = {}
+    if name is not None:
+        changes["name"] = name or None
+    if new_entity_id:
+        if new_entity_id.split(".", 1)[0] != entity_id.split(".", 1)[0]:
+            raise ValueError("new_entity_id must keep the same domain as entity_id.")
+        changes["new_entity_id"] = new_entity_id
+    if not changes:
+        raise ValueError("Nothing to change: pass name and/or new_entity_id.")
+    result = await get_ws_client().update_entity(entity_id, **changes)
+    entry = result.get("entity_entry", result)
+    return {
+        "entity_id": entry.get("entity_id"),
+        "name": entry.get("name") or entry.get("original_name"),
+        "device_id": entry.get("device_id"),
+    }
+
+
+@mcp.tool()
 async def reconfigure_device(device_id: str) -> dict:
     """Re-run ZHA's device reconfiguration for a Zigbee device — the same
     action as the "Reconfigure device" option on a device's page in the HA
