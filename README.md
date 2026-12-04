@@ -138,6 +138,23 @@ already run on Unraid) with a port-forward and a real TLS certificate. More
 moving parts, and opens a port on your router — Cloudflare Tunnel is less
 work and doesn't require that.
 
+## Updating
+
+On the Unraid box, run:
+
+```
+bash /mnt/user/appdata/ha-claude-bridge/update.sh
+```
+
+It pulls the latest code, rebuilds the image, replaces the bridge
+container, and recreates the `cloudflared` container on the new one (a
+`cloudflared` attached with `--network container:ha-claude-bridge` stops
+working once the old bridge container is removed). The tunnel token is
+copied from the existing `cloudflared` container's start command and never
+printed. It waits for the bridge to start and the tunnel to reconnect, and
+stops with the relevant log if either doesn't. Start a new Claude chat
+afterwards to pick up any new tools.
+
 ## 5. Add it to Claude as a custom connector
 
 In Claude's connector settings, add a custom connector with your public URL,
