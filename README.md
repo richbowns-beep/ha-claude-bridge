@@ -36,6 +36,10 @@ write automation/scene definitions on your behalf.
 - `rename_entity` — change an entity's friendly name and/or entity_id. A new
   entity_id is **not** carried into automations, scenes or dashboards that
   use the old one; Claude is told to check for those first.
+- `update_core_settings` — change Home Assistant's general settings
+  (Settings -> System -> General): unit system (metric / US customary,
+  optionally converting existing sensors' units), location, time zone,
+  currency, country, language, home zone and internal/external URLs.
 - `get_voice_exposure` / `set_voice_exposure` — check and change which
   voice assistants (Alexa via Home Assistant Cloud, Google Assistant, HA
   Assist) can see an entity: the toggles in Settings -> Voice assistants ->

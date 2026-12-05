@@ -108,6 +108,12 @@ class HAWebSocketClient:
             should_expose=should_expose,
         )
 
+    async def update_core_config(self, **changes: Any) -> Any:
+        """Update Home Assistant's core configuration (unit system,
+        location, time zone, currency, ...) — the same call the HA UI's
+        Settings -> System -> General page makes. Requires an admin token."""
+        return await self._call("config/core/update", **changes)
+
     async def update_device(self, device_id: str, **changes: Any) -> dict:
         """Update a device registry entry (e.g. name_by_user, area_id) —
         the same call the HA UI's device "Edit" dialog makes."""

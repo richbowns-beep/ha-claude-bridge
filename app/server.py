@@ -102,6 +102,90 @@ async def get_state(entity_id: str) -> dict:
     return await get_client().get_state(entity_id)
 
 
+_UNIT_SYSTEMS = {"metric": "metric", "us_customary": "us_customary", "imperial": "us_customary"}
+
+
+@mcp.tool()
+async def update_core_settings(
+    unit_system: str | None = None,
+    update_units: bool | None = None,
+    location_name: str | None = None,
+    time_zone: str | None = None,
+    currency: str | None = None,
+    country: str | None = None,
+    language: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    elevation: int | None = None,
+    radius: int | None = None,
+    internal_url: str | None = None,
+    external_url: str | None = None,
+) -> dict:
+    """Change Home Assistant's general settings — what Settings -> System ->
+    General (and Network, for the URLs) shows in the UI: unit system,
+    location, time zone, currency, country, language and the home zone.
+    Only the arguments you pass are changed. Applies immediately and
+    affects how every sensor is displayed, so confirm with the user first.
+    Use ha_status to read the current values.
+
+    Args:
+        unit_system: "metric" (°C, km, kg) or "us_customary" ("imperial" is
+            accepted as an alias).
+        update_units: with unit_system, also convert the display unit of
+            existing sensors to the new system — the "Update units" prompt
+            the UI shows. Omit to leave existing sensors' units alone.
+        location_name: the home's display name, e.g. "Home".
+        time_zone: IANA name, e.g. "Europe/London".
+        currency: ISO 4217 code, e.g. "GBP".
+        country: ISO 3166 alpha-2 code, e.g. "GB".
+        language: e.g. "en" or "en-GB".
+        latitude / longitude / elevation (metres) / radius (metres): the
+            home zone.
+        internal_url / external_url: the URLs HA uses for itself; pass "" to
+            clear one.
+    """
+    changes: dict[str, Any] = {}
+    if unit_system is not None:
+        key = _UNIT_SYSTEMS.get(unit_system.lower())
+        if key is None:
+            raise ValueError(f"Unknown unit_system {unit_system!r}; use 'metric' or 'us_customary'.")
+        changes["unit_system"] = key
+    if update_units is not None:
+        if unit_system is None:
+            raise ValueError("update_units only applies together with unit_system.")
+        changes["update_units"] = update_units
+    for field, value in {
+        "location_name": location_name,
+        "time_zone": time_zone,
+        "currency": currency,
+        "country": country,
+        "language": language,
+        "latitude": latitude,
+        "longitude": longitude,
+        "elevation": elevation,
+        "radius": radius,
+    }.items():
+        if value is not None:
+            changes[field] = value
+    for field, value in {"internal_url": internal_url, "external_url": external_url}.items():
+        if value is not None:
+            changes[field] = value or None
+    if not changes:
+        raise ValueError("Nothing to change: pass at least one setting.")
+
+    await get_ws_client().update_core_config(**changes)
+    config = await get_client().config()
+    return {
+        "changed": sorted(changes),
+        "unit_system": config.get("unit_system"),
+        "location_name": config.get("location_name"),
+        "time_zone": config.get("time_zone"),
+        "currency": config.get("currency"),
+        "country": config.get("country"),
+        "language": config.get("language"),
+    }
+
+
 # ---- Direct device control ------------------------------------------------
 
 
