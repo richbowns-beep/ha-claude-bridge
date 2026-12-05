@@ -160,6 +160,24 @@ printed. It waits for the bridge to start and the tunnel to reconnect, and
 stops with the relevant log if either doesn't. Start a new Claude chat
 afterwards to pick up any new tools.
 
+### Automatic updates
+
+To have new code on GitHub's `main` branch go live on its own, run this
+once on the Unraid box:
+
+```
+bash /mnt/user/appdata/ha-claude-bridge/install-auto-update.sh
+```
+
+Every 10 minutes it runs `auto-update.sh`, which checks GitHub and runs
+`update.sh` only when `main` has moved on. Updates are logged to
+`/var/log/ha-claude-bridge-update.log`. The schedule is kept in
+`/boot/config/plugins/dynamix/ha-claude-bridge.cron`, so it survives
+reboots. To turn it off, delete that file and run `update_cron`.
+
+Anything merged into `main` then reaches your house within about 10
+minutes, so only merge code you'd trust with control of your devices.
+
 ## 5. Add it to Claude as a custom connector
 
 In Claude's connector settings, add a custom connector with your public URL,
