@@ -4,7 +4,7 @@
 #
 #   bash /mnt/user/appdata/ha-claude-bridge/install-auto-update.sh
 #
-# Unraid rebuilds root's crontab from /boot/config/plugins/dynamix/*.cron at
+# Unraid rebuilds its cron schedule from /boot/config/plugins/*/*.cron at
 # boot, so the schedule lives there and survives reboots. Re-running this is
 # safe; to turn auto-update off, delete that .cron file and run update_cron.
 
@@ -23,10 +23,15 @@ cat > "$CRON_FILE" <<EOF
 EOF
 update_cron
 
-if crontab -l | grep -qF "$DIR/auto-update.sh"; then
+# Depending on the Unraid version, update_cron loads the .cron files into
+# /etc/cron.d/root or into root's crontab, so look in both.
+if grep -qsF "$DIR/auto-update.sh" /etc/cron.d/* \
+    || crontab -l 2>/dev/null | grep -qF "$DIR/auto-update.sh"; then
     echo "Auto-update is on: GitHub is checked every 10 minutes."
     echo "Log of updates: $LOG"
 else
-    echo "ERROR: the schedule didn't show up in crontab -l." >&2
+    echo "ERROR: the schedule didn't show up in /etc/cron.d or crontab -l." >&2
+    echo "Contents of $CRON_FILE:" >&2
+    cat "$CRON_FILE" >&2
     exit 1
 fi
