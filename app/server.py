@@ -30,7 +30,12 @@ mcp = FastMCP(
         "automation/scene config with the user in plain language before "
         "calling a write tool (set_automation, set_scene, delete_automation, "
         "delete_scene, call_service with a state-changing service), since "
-        "these take effect immediately on real devices."
+        "these take effect immediately on real devices. If a task needs "
+        "something these tools can't do (a setting only shown in the HA UI, "
+        "say), don't just hand Rich manual steps: propose adding a tool to "
+        "this bridge (GitHub repo richbowns-beep/ha-claude-bridge) so it can "
+        "be done here in future, and only fall back to manual steps if that "
+        "isn't possible."
     ),
     host="0.0.0.0",
     port=int(os.environ.get("PORT", "8000")),
@@ -441,6 +446,139 @@ async def reconfigure_device(device_id: str) -> dict:
         )
     result = await get_client().call_service("zha", "reconfigure_device", data={"ieee": ieee})
     return {"device_id": device_id, "ieee": ieee, "result": result}
+
+
+# ---- Voice assistant exposure (Alexa / Google / Assist) --------------------
+#
+# What Settings -> Voice assistants -> Expose shows. Mirrors Home Assistant's
+# own rules (homeassistant/components/homeassistant/exposed_entities.py): an
+# explicit per-entity setting wins; otherwise the entity is exposed only if
+# the assistant's "expose new entities" option is on and the entity is of a
+# default-exposed kind.
+
+ASSISTANTS = {
+    "alexa": "cloud.alexa",
+    "google": "cloud.google_assistant",
+    "assist": "conversation",
+}
+_DEFAULT_EXPOSED_DOMAINS = {
+    "climate", "cover", "fan", "humidifier", "light", "media_player", "scene",
+    "switch", "todo", "vacuum", "water_heater",
+}
+_DEFAULT_EXPOSED_DEVICE_CLASSES = {
+    "binary_sensor": {"door", "garage_door", "lock", "motion", "opening", "presence", "window"},
+    "sensor": {
+        "aqi", "carbon_monoxide", "carbon_dioxide", "humidity", "pm10", "pm25",
+        "temperature", "volatile_organic_compounds",
+    },
+}
+
+
+def _assistant_key(name: str) -> str:
+    key = ASSISTANTS.get(name.lower(), name)
+    if key not in ASSISTANTS.values():
+        raise ValueError(f"Unknown assistant {name!r}; use one of {sorted(ASSISTANTS)}")
+    return key
+
+
+def _default_exposed(entry: dict) -> bool:
+    if entry.get("entity_category") is not None or entry.get("hidden_by") is not None:
+        return False
+    domain = entry["entity_id"].split(".", 1)[0]
+    if domain in _DEFAULT_EXPOSED_DOMAINS:
+        return True
+    device_class = entry.get("device_class") or entry.get("original_device_class")
+    return device_class in _DEFAULT_EXPOSED_DEVICE_CLASSES.get(domain, set())
+
+
+@mcp.tool()
+async def get_voice_exposure(entity_id: str | None = None, search: str | None = None) -> dict:
+    """Check which voice assistants (Alexa, Google Assistant, HA Assist) an
+    entity is exposed to — what Settings -> Voice assistants -> Expose shows.
+    Use this to confirm a new scene/device will be visible to Alexa.
+
+    Args:
+        entity_id: one entity to check in detail (e.g. "scene.christmas").
+            Reports, per assistant, whether it is exposed and whether that
+            comes from an explicit setting or the "expose new entities"
+            default.
+        search: without entity_id, list every entity explicitly exposed to
+            at least one assistant, optionally filtered by a case-insensitive
+            substring of the entity_id.
+
+    Either way the result includes each assistant's "expose new entities"
+    setting.
+    """
+    ws = get_ws_client()
+    expose_new = {
+        name: await ws.get_expose_new_entities(key) for name, key in ASSISTANTS.items()
+    }
+
+    if entity_id is None:
+        exposed = await ws.list_exposed_entities()
+        by_key = {v: k for k, v in ASSISTANTS.items()}
+        out = {
+            eid: sorted(by_key.get(a, a) for a, on in assistants.items() if on)
+            for eid, assistants in sorted(exposed.items())
+            if not search or search.lower() in eid.lower()
+        }
+        return {
+            "expose_new_entities": expose_new,
+            "explicitly_exposed": out,
+            "note": "Entities with no explicit setting are not listed here; pass "
+            "entity_id to check one, including ones exposed only by default.",
+        }
+
+    try:
+        entry = await ws.get_registry_entity(entity_id)
+    except Exception:
+        entry = None
+
+    result: dict[str, Any] = {"entity_id": entity_id, "expose_new_entities": expose_new}
+    if entry is None:
+        # Not in the entity registry (e.g. a YAML entity without a unique_id):
+        # only the explicit list is available.
+        exposed = (await ws.list_exposed_entities()).get(entity_id, {})
+        for name, key in ASSISTANTS.items():
+            result[name] = {"exposed": bool(exposed.get(key)), "source": "legacy entity"}
+        return result
+
+    options = entry.get("options") or {}
+    for name, key in ASSISTANTS.items():
+        setting = (options.get(key) or {}).get("should_expose")
+        if setting is not None:
+            result[name] = {"exposed": bool(setting), "source": "explicit setting"}
+        else:
+            result[name] = {
+                "exposed": expose_new[name] and _default_exposed(entry),
+                "source": "expose new entities default",
+            }
+    return result
+
+
+@mcp.tool()
+async def set_voice_exposure(
+    entity_ids: list[str], exposed: bool, assistants: list[str] | None = None
+) -> dict:
+    """Expose or hide entities for voice assistants — the same as the
+    toggles in Settings -> Voice assistants -> Expose. Alexa (through Home
+    Assistant Cloud) syncs the change itself; a new device or scene may need
+    "Alexa, discover devices" before it can be used by voice. Confirm with
+    the user first.
+
+    Args:
+        entity_ids: e.g. ["scene.christmas"].
+        exposed: True to expose, False to hide.
+        assistants: any of "alexa", "google", "assist"; defaults to ["alexa"].
+    """
+    keys = [_assistant_key(a) for a in (assistants or ["alexa"])]
+    result = await get_ws_client().expose_entities(entity_ids, keys, exposed)
+    return {
+        "entity_ids": entity_ids,
+        "assistants": assistants or ["alexa"],
+        "exposed": exposed,
+        "changed_entity_ids": (result or {}).get("changed_entity_ids", entity_ids),
+    }
 
 
 @mcp.tool()

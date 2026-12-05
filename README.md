@@ -36,6 +36,11 @@ write automation/scene definitions on your behalf.
 - `rename_entity` — change an entity's friendly name and/or entity_id. A new
   entity_id is **not** carried into automations, scenes or dashboards that
   use the old one; Claude is told to check for those first.
+- `get_voice_exposure` / `set_voice_exposure` — check and change which
+  voice assistants (Alexa via Home Assistant Cloud, Google Assistant, HA
+  Assist) can see an entity: the toggles in Settings -> Voice assistants ->
+  Expose. `get_voice_exposure` also reports whether an entity is exposed
+  only because "expose new entities" is on.
 
 Every write tool applies immediately to your real devices — there's no
 staging/approval step inside the bridge itself. Claude has been instructed

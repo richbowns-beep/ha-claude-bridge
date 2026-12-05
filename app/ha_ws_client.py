@@ -77,6 +77,37 @@ class HAWebSocketClient:
     async def list_registry_entities(self) -> list[dict]:
         return await self._call("config/entity_registry/list")
 
+    async def get_registry_entity(self, entity_id: str) -> dict:
+        """Return one full entity registry entry, including `options` (where
+        per-assistant voice exposure settings such as `cloud.alexa` live),
+        which the registry list call leaves out."""
+        return await self._call("config/entity_registry/get", entity_id=entity_id)
+
+    async def list_exposed_entities(self) -> dict[str, dict[str, bool]]:
+        """Return {entity_id: {assistant: True, ...}} for every entity
+        explicitly exposed to a voice assistant (Settings -> Voice assistants
+        -> Expose). Entities with no stored setting are not listed, even if
+        the assistant's "expose new entities" default would expose them."""
+        result = await self._call("homeassistant/expose_entity/list")
+        return (result or {}).get("exposed_entities", {})
+
+    async def get_expose_new_entities(self, assistant: str) -> bool:
+        """Whether new entities are exposed to `assistant` by default."""
+        result = await self._call("homeassistant/expose_new_entities/get", assistant=assistant)
+        return bool((result or {}).get("expose_new"))
+
+    async def expose_entities(
+        self, entity_ids: list[str], assistants: list[str], should_expose: bool
+    ) -> dict:
+        """Expose or unexpose entities to voice assistants — the same call
+        as the toggles in Settings -> Voice assistants -> Expose."""
+        return await self._call(
+            "homeassistant/expose_entity",
+            assistants=assistants,
+            entity_ids=entity_ids,
+            should_expose=should_expose,
+        )
+
     async def update_device(self, device_id: str, **changes: Any) -> dict:
         """Update a device registry entry (e.g. name_by_user, area_id) —
         the same call the HA UI's device "Edit" dialog makes."""
