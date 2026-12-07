@@ -666,6 +666,154 @@ async def set_voice_exposure(
 
 
 @mcp.tool()
+async def set_expose_new_entities(assistant: str, expose_new: bool) -> dict:
+    """Turn a voice assistant's "Expose new entities" default on or off —
+    the switch at the top of Settings -> Voice assistants -> Expose. When
+    on, every new entity of a default-exposed kind (switches, lights,
+    scenes, ...) is pushed to that assistant automatically. Entities that
+    already have an explicit setting are not affected. Confirm with the
+    user first.
+
+    Args:
+        assistant: "alexa", "google" or "assist".
+        expose_new: True to expose new entities by default, False not to.
+    """
+    key = _assistant_key(assistant)
+    ws = get_ws_client()
+    before = await ws.get_expose_new_entities(key)
+    await ws.set_expose_new_entities(key, expose_new)
+    after = await ws.get_expose_new_entities(key)
+    return {"assistant": assistant, "before": before, "after": after}
+
+
+# ---- Entity display units ---------------------------------------------------
+
+
+@mcp.tool()
+async def set_entity_unit(entity_id: str, unit: str) -> dict:
+    """Set the unit a sensor is displayed in — the "Unit of measurement"
+    picker in a sensor's settings dialog (e.g. °F -> °C for a temperature
+    sensor that kept its old unit after a unit-system change). HA converts
+    the value itself; only the display unit changes. Only works for sensor
+    entities whose device class supports conversion (temperature, power,
+    energy, ...). Confirm with the user first.
+
+    Args:
+        entity_id: a sensor, e.g. "sensor.heating_heating_temperature".
+        unit: the unit to display, e.g. "°C". Pass "" to clear the override
+            and go back to the unit system's default.
+    """
+    if entity_id.split(".", 1)[0] != "sensor":
+        raise ValueError("set_entity_unit only applies to sensor entities.")
+    ws = get_ws_client()
+    entry = await ws.get_registry_entity(entity_id)
+    sensor_options = dict((entry.get("options") or {}).get("sensor") or {})
+    before = sensor_options.get("unit_of_measurement")
+    if unit:
+        sensor_options["unit_of_measurement"] = unit
+    else:
+        sensor_options.pop("unit_of_measurement", None)
+    await ws.update_entity_options(entity_id, "sensor", sensor_options)
+    state = await get_client().get_state(entity_id)
+    return {
+        "entity_id": entity_id,
+        "unit_override_before": before,
+        "unit_override_after": sensor_options.get("unit_of_measurement"),
+        "state": state.get("state"),
+        "unit_of_measurement": (state.get("attributes") or {}).get("unit_of_measurement"),
+    }
+
+
+# ---- Automatic backups ------------------------------------------------------
+
+
+@mcp.tool()
+async def get_backup_config() -> dict:
+    """Read the automatic-backup settings (Settings -> System -> Backups):
+    the schedule, how many backups are kept, where they are stored, and
+    when the last automatic backup ran. Also lists the backup locations
+    (agents) available, e.g. "backup.local" or a Home Assistant Cloud /
+    network-share agent."""
+    ws = get_ws_client()
+    config = await ws.get_backup_config()
+    agents = await ws.get_backup_agents()
+    return {"config": (config or {}).get("config", config), "agents": (agents or {}).get("agents", agents)}
+
+
+_BACKUP_RECURRENCE = {"never", "daily", "custom_days"}
+
+
+@mcp.tool()
+async def set_backup_config(
+    recurrence: str | None = None,
+    days: list[str] | None = None,
+    time: str | None = None,
+    keep_copies: int | None = None,
+    keep_days: int | None = None,
+    agent_ids: list[str] | None = None,
+    include_database: bool | None = None,
+) -> dict:
+    """Change the automatic-backup settings — the same as Settings ->
+    System -> Backups -> "Configure automatic backups". Only the arguments
+    you pass are changed. Use get_backup_config first to see the current
+    settings and the available agent_ids. Confirm with the user first.
+
+    Args:
+        recurrence: "daily", "custom_days" (with days) or "never".
+        days: with "custom_days", e.g. ["mon", "thu"].
+        time: "HH:MM" (24h) to run at; omit to let HA pick its default time.
+        keep_copies: keep this many automatic backups (older ones are deleted).
+        keep_days: or keep backups for this many days.
+        agent_ids: where to store backups, e.g. ["backup.local"] or a cloud
+            or network-share agent id from get_backup_config.
+        include_database: include the history database (bigger backups).
+    """
+    changes: dict[str, Any] = {}
+    schedule: dict[str, Any] = {}
+    if recurrence is not None:
+        if recurrence not in _BACKUP_RECURRENCE:
+            raise ValueError(f"recurrence must be one of {sorted(_BACKUP_RECURRENCE)}")
+        schedule["recurrence"] = recurrence
+    if days is not None:
+        bad = sorted(set(d.lower() for d in days) - WEEKDAYS)
+        if bad:
+            raise ValueError(f"Unknown day(s) {bad}; use {sorted(WEEKDAYS)}")
+        schedule["days"] = [d.lower() for d in days]
+    if time is not None:
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time):
+            raise ValueError("time must be HH:MM (24h).")
+        schedule["time"] = time
+    if schedule:
+        changes["schedule"] = schedule
+    retention: dict[str, Any] = {}
+    if keep_copies is not None:
+        retention["copies"] = keep_copies
+    if keep_days is not None:
+        retention["days"] = keep_days
+    if retention:
+        changes["retention"] = retention
+    create_backup: dict[str, Any] = {}
+    if agent_ids is not None:
+        create_backup["agent_ids"] = agent_ids
+    if include_database is not None:
+        create_backup["include_database"] = include_database
+    if create_backup:
+        changes["create_backup"] = create_backup
+    if not changes:
+        raise ValueError("Nothing to change: pass at least one setting.")
+
+    ws = get_ws_client()
+    before = await ws.get_backup_config()
+    await ws.update_backup_config(**changes)
+    after = await ws.get_backup_config()
+    return {
+        "changed": sorted(changes),
+        "before": (before or {}).get("config", before),
+        "after": (after or {}).get("config", after),
+    }
+
+
+@mcp.tool()
 async def get_error_log(search: str | None = None, limit: int = 20) -> list[dict]:
     """Get Home Assistant's structured system/error log (Settings -> System
     -> Logs in the UI) directly — no browser needed. Use this whenever a

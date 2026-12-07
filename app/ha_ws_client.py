@@ -108,6 +108,38 @@ class HAWebSocketClient:
             should_expose=should_expose,
         )
 
+    async def set_expose_new_entities(self, assistant: str, expose_new: bool) -> Any:
+        """Turn an assistant's "expose new entities" default on or off."""
+        return await self._call(
+            "homeassistant/expose_new_entities/set", assistant=assistant, expose_new=expose_new
+        )
+
+    async def update_entity_options(
+        self, entity_id: str, options_domain: str, options: dict[str, Any]
+    ) -> dict:
+        """Replace one domain's options on an entity registry entry (e.g.
+        options_domain="sensor", options={"unit_of_measurement": "°C"}) —
+        what the unit picker in an entity's settings dialog sets."""
+        return await self._call(
+            "config/entity_registry/update",
+            entity_id=entity_id,
+            options_domain=options_domain,
+            options=options,
+        )
+
+    async def get_backup_config(self) -> dict:
+        """Return the automatic-backup settings (Settings -> System -> Backups)."""
+        return await self._call("backup/config/info")
+
+    async def get_backup_agents(self) -> dict:
+        """Return the backup locations (agents) HA can write to."""
+        return await self._call("backup/agents/info")
+
+    async def update_backup_config(self, **changes: Any) -> Any:
+        """Update the automatic-backup settings — the same call the HA UI's
+        backup settings page makes."""
+        return await self._call("backup/config/update", **changes)
+
     async def update_core_config(self, **changes: Any) -> Any:
         """Update Home Assistant's core configuration (unit system,
         location, time zone, currency, ...) — the same call the HA UI's

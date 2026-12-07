@@ -45,6 +45,13 @@ write automation/scene definitions on your behalf.
   Assist) can see an entity: the toggles in Settings -> Voice assistants ->
   Expose. `get_voice_exposure` also reports whether an entity is exposed
   only because "expose new entities" is on.
+- `set_expose_new_entities` — turn an assistant's "Expose new entities"
+  default on or off.
+- `set_entity_unit` — set the unit a sensor is displayed in (the unit
+  picker in its settings dialog), e.g. °F -> °C, or clear the override.
+- `get_backup_config` / `set_backup_config` — read and change automatic
+  backups (Settings -> System -> Backups): schedule, how many to keep,
+  where to store them, and whether to include the history database.
 
 Every write tool applies immediately to your real devices — there's no
 staging/approval step inside the bridge itself. Claude has been instructed
