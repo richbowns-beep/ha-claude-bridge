@@ -25,7 +25,9 @@ class UnraidNotConfigured(UnraidError):
 
 
 def unraid_configured() -> bool:
-    return bool(os.environ.get("UNRAID_URL") and os.environ.get("UNRAID_API_KEY"))
+    return bool(
+        os.environ.get("UNRAID_URL", "").strip() and os.environ.get("UNRAID_API_KEY", "").strip()
+    )
 
 
 class UnraidClient:
@@ -35,8 +37,10 @@ class UnraidClient:
         api_key: str | None = None,
         verify_ssl: bool | None = None,
     ) -> None:
-        base_url = base_url or os.environ.get("UNRAID_URL")
-        api_key = api_key or os.environ.get("UNRAID_API_KEY")
+        # Strip stray spaces/quotes: Docker's --env-file keeps them as part
+        # of the value (e.g. "UNRAID_API_KEY= abc" gives " abc").
+        base_url = (base_url or os.environ.get("UNRAID_URL") or "").strip().strip("'\"")
+        api_key = (api_key or os.environ.get("UNRAID_API_KEY") or "").strip().strip("'\"")
         if not base_url or not api_key:
             raise UnraidNotConfigured(
                 "The Unraid tools aren't set up yet: add UNRAID_URL and "
