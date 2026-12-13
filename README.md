@@ -62,6 +62,30 @@ write automation/scene definitions on your behalf.
   unless called with `apply=true`; matches whole ids only, inside
   templates too. YAML-mode dashboards are reported but not changed.
 
+### Unraid server tools (optional, read-only)
+
+The same bridge can also look after the Unraid server it runs on, through
+the [Unraid API](https://docs.unraid.net/API/). All of these only read:
+
+- `unraid_check_health` — the maintenance check: a list of anything that
+  needs attention, worst first. Covers the array not started, disabled or
+  missing disks, disk read/write errors, hot disks, full disks (using each
+  disk's own Unraid thresholds), SMART status, overdue, failed or paused
+  parity checks, autostart containers that aren't running, unread Unraid
+  warnings and alerts, high memory use and UPS problems. Also lists
+  containers with updates waiting.
+- `unraid_status` — overview: version, uptime, CPU/memory, array capacity,
+  parity check, notification counts, containers, VMs, UPS.
+- `unraid_list_disks` — every array slot (temperature, errors, space) and
+  physical disk (SMART, model, serial).
+- `unraid_list_containers`, `unraid_container_logs` — Docker containers,
+  their update status, and the end of a container's log.
+- `unraid_list_notifications` — Unraid's own notifications (the bell).
+- `unraid_parity_history`, `unraid_list_shares`, `unraid_list_vms`.
+- `unraid_list_logs`, `unraid_read_log` — the syslog and other logs.
+
+See [Set up Unraid access](#set-up-unraid-access-optional) to switch these on.
+
 Every write tool applies immediately to your real devices — there's no
 staging/approval step inside the bridge itself. Claude has been instructed
 to describe what it's about to do and check with you first, but you're
@@ -218,6 +242,33 @@ bash /mnt/user/appdata/ha-claude-bridge/ha-update-request.sh --check
 
 Updates are logged to `/var/log/ha-claude-bridge-update.log`.
 
+## Set up Unraid access (optional)
+
+1. Check the Unraid API is there. It's built into Unraid OS 7.2 and later.
+   On older versions, install the **Unraid Connect** plugin from Community
+   Apps (you don't need to sign in to Unraid Connect for this).
+2. Create a read-only API key: Unraid web UI → **Settings** → **Management
+   Access** → **API Keys** → **Create**. Name it e.g. `claude-bridge` and
+   give it the **Viewer** role. A Viewer key can't change anything on the
+   server, whatever the bridge asks for.
+3. Add to `.env` on the Unraid box
+   (`/mnt/user/appdata/ha-claude-bridge/.env`):
+
+   ```
+   UNRAID_URL=http://<unraid-ip>
+   UNRAID_API_KEY=<the key>
+   ```
+
+   If opening `http://<unraid-ip>` in your browser redirects you to an
+   `https://…myunraid.net` address (SSL set to "Strict"), use that address
+   instead; the tools say so if this is the problem.
+4. Run `update.sh` (see [Updating](#updating)) so the container picks up
+   the new settings: a plain `docker restart` doesn't re-read `.env`.
+5. Start a new Claude chat and ask "is my Unraid server healthy?".
+
+The thresholds the health check uses for disk temperatures, parity check
+age and memory are in `.env.example`.
+
 ## 5. Add it to Claude as a custom connector
 
 In Claude's connector settings, add a custom connector with your public URL,
@@ -241,6 +292,10 @@ Once connected, in a Claude chat with this connector enabled:
 
 > What's the current state of the bedroom light?
 
+> Is my Unraid server healthy?
+
+> Why did the Plex container stop?
+
 ## Notes / limitations
 
 - `set_automation`/`set_scene` fully replace an automation or scene by id —
@@ -252,7 +307,8 @@ Once connected, in a Claude chat with this connector enabled:
   `bridge_<entity_slug>_on`.
 - This bridge doesn't do OAuth; treat `BRIDGE_TOKEN` and `HA_TOKEN` like
   passwords. Rotate them (regenerate + update `.env` + restart) if you ever
-  suspect either leaked.
+  suspect either leaked. The same goes for `UNRAID_API_KEY`: revoke it under
+  Settings → Management Access → API Keys and create a new one.
 - `list_devices` / `list_registry_entities` / `remove_device` use Home
   Assistant's WebSocket API (`/api/websocket`), opening a short-lived
   connection per call rather than holding one open. `remove_device` detaches
