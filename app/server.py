@@ -541,12 +541,18 @@ async def reconfigure_device(device_id: str) -> dict:
     non-Zigbee devices will fail with a clear error since they have no
     Zigbee IEEE address).
 
-    Waits up to about a minute for ZHA to report progress. `completed` is
-    true once ZHA says configuration is done; `binds` lists each cluster
-    binding with its success flag. A sleeping battery device (a remote,
-    a sensor) only answers right after it is woken, e.g. by a button press.
-    If `completed` is false, HA may still be working on it in the
-    background."""
+    Waits up to about a minute for ZHA to report progress. Read `outcome`
+    and `summary`, not `completed`: ZHA reports "done" even when the device
+    never answered the re-interview, in which case nothing was configured.
+    `outcome` is one of:
+    - "ok": every binding and reporting setup succeeded.
+    - "partial": some bindings or reporting setups failed (listed).
+    - "no_response": the device didn't answer, so nothing was bound or
+      configured. It is probably unpowered or off the Zigbee network.
+    - "timed_out": ZHA hadn't finished within the wait; it may still be
+      working in the background.
+    A sleeping battery device (a remote, a sensor) only answers right after
+    it is woken, e.g. by a button press."""
     device = await get_ws_client().get_device(device_id)
     ieee = next(
         (conn_id for conn_type, conn_id in device.get("connections", []) if conn_type == "zigbee"),
@@ -560,15 +566,69 @@ async def reconfigure_device(device_id: str) -> dict:
     # ZHA has no "reconfigure_device" service (the old REST call always got
     # a 400); the UI uses the zha/devices/reconfigure websocket command.
     result = await get_ws_client().reconfigure_zha_device(ieee)
-    failed = [b.get("cluster_name") for b in result["binds"] if not b.get("success", True)]
     return {
         "device_id": device_id,
         "name": device.get("name_by_user") or device.get("name"),
         "ieee": ieee,
+        **_summarise_reconfigure(result),
+    }
+
+
+def _summarise_reconfigure(result: dict) -> dict:
+    """Turn ZHA's reconfigure progress events into a plain verdict.
+
+    ZHA sends its "done" event whether or not the device answered: when the
+    re-interview fails it skips binding and reporting entirely, so "done"
+    with no bind or reporting events means the device never responded."""
+    binds = result["binds"]
+    reporting = result["reporting"]
+    binds_failed = [b.get("cluster_name") for b in binds if not b.get("success", True)]
+    # Each reporting event carries per-attribute ZCL statuses ("SUCCESS", or
+    # e.g. "FAILURE" on a transport error).
+    reporting_failed = sorted(
+        {
+            r.get("cluster_name")
+            for r in reporting
+            if any(
+                (a or {}).get("status", "SUCCESS") != "SUCCESS"
+                for a in (r.get("attributes") or {}).values()
+            )
+        }
+    )
+
+    if not result["completed"]:
+        outcome = "timed_out"
+        summary = (
+            "ZHA hadn't finished after about a minute. It may still be working "
+            "in the background; check the device again shortly."
+        )
+    elif not binds and not reporting:
+        outcome = "no_response"
+        summary = (
+            "The device didn't respond, so nothing was reconfigured. It is "
+            "probably unpowered or off the Zigbee network: check its power, "
+            "then power-cycle or re-pair it."
+        )
+    elif binds_failed or reporting_failed:
+        outcome = "partial"
+        summary = (
+            "The device responded but some steps failed: "
+            f"bindings {binds_failed or 'none'}, reporting {reporting_failed or 'none'}."
+        )
+    else:
+        outcome = "ok"
+        summary = "Reconfigured successfully: every binding and reporting setup worked."
+
+    return {
+        "outcome": outcome,
+        "summary": summary,
         "completed": result["completed"],
-        "binds_ok": len(result["binds"]) - len(failed),
-        "binds_failed": failed,
-        "reporting_configured": [r.get("cluster_name") for r in result["reporting"]],
+        "binds_ok": len(binds) - len(binds_failed),
+        "binds_failed": binds_failed,
+        "reporting_configured": sorted(
+            {r.get("cluster_name") for r in reporting} - set(reporting_failed)
+        ),
+        "reporting_failed": reporting_failed,
     }
 
 
