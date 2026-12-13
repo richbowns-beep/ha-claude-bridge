@@ -8,6 +8,7 @@ rather than on a hot path.
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import json
 import os
@@ -134,6 +135,54 @@ class HAWebSocketClient:
     async def get_backup_agents(self) -> dict:
         """Return the backup locations (agents) HA can write to."""
         return await self._call("backup/agents/info")
+
+    async def reconfigure_zha_device(self, ieee: str, timeout: float = 60.0) -> dict:
+        """Re-interview and reconfigure a ZHA device: the same websocket
+        command the "Reconfigure" button on a ZHA device page sends. ZHA has
+        no reconfigure *service*, so this cannot go through the REST API.
+
+        HA acknowledges the command at once, then streams progress events
+        (one per cluster bind / reporting setup, then "zha_channel_cfg_done").
+        Collect them until done or `timeout` seconds pass. HA carries on with
+        the reconfiguration even if we stop listening earlier."""
+        async with websockets.connect(self._url, open_timeout=15, close_timeout=5) as ws:
+            await ws.recv()  # auth_required
+            await ws.send(json.dumps({"type": "auth", "access_token": self._token}))
+            auth_resp = json.loads(await ws.recv())
+            if auth_resp.get("type") != "auth_ok":
+                raise HAWebSocketError(f"WebSocket auth failed: {auth_resp}")
+            msg_id = next(self._id_counter)
+            await ws.send(json.dumps({"id": msg_id, "type": "zha/devices/reconfigure", "ieee": ieee}))
+
+            binds: list[dict] = []
+            reporting: list[dict] = []
+            completed = False
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout
+            while True:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                try:
+                    resp = json.loads(await asyncio.wait_for(ws.recv(), remaining))
+                except asyncio.TimeoutError:
+                    break
+                if resp.get("id") != msg_id:
+                    continue
+                if resp.get("type") == "result":
+                    if not resp.get("success", False):
+                        raise HAWebSocketError(f"zha/devices/reconfigure -> {resp.get('error')}")
+                    continue
+                event = resp.get("event") or {}
+                data = event.get("zha_channel_msg_data") or {}
+                if event.get("type") == "zha_channel_bind":
+                    binds.append(data)
+                elif event.get("type") == "zha_channel_configure_reporting":
+                    reporting.append(data)
+                elif event.get("type") == "zha_channel_cfg_done":
+                    completed = True
+                    break
+            return {"completed": completed, "binds": binds, "reporting": reporting}
 
     async def update_backup_config(self, **changes: Any) -> Any:
         """Update the automatic-backup settings — the same call the HA UI's

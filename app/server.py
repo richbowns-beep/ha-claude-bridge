@@ -517,7 +517,14 @@ async def reconfigure_device(device_id: str) -> dict:
     route), as opposed to a fully dead/unavailable device. Only works for
     devices on the ZHA integration (use list_devices to find the device_id;
     non-Zigbee devices will fail with a clear error since they have no
-    Zigbee IEEE address)."""
+    Zigbee IEEE address).
+
+    Waits up to about a minute for ZHA to report progress. `completed` is
+    true once ZHA says configuration is done; `binds` lists each cluster
+    binding with its success flag. A sleeping battery device (a remote,
+    a sensor) only answers right after it is woken, e.g. by a button press.
+    If `completed` is false, HA may still be working on it in the
+    background."""
     device = await get_ws_client().get_device(device_id)
     ieee = next(
         (conn_id for conn_type, conn_id in device.get("connections", []) if conn_type == "zigbee"),
@@ -528,8 +535,19 @@ async def reconfigure_device(device_id: str) -> dict:
             f"Device {device_id!r} has no Zigbee (ieee) connection — it isn't a ZHA "
             "device, so reconfigure_device doesn't apply to it."
         )
-    result = await get_client().call_service("zha", "reconfigure_device", data={"ieee": ieee})
-    return {"device_id": device_id, "ieee": ieee, "result": result}
+    # ZHA has no "reconfigure_device" service (the old REST call always got
+    # a 400); the UI uses the zha/devices/reconfigure websocket command.
+    result = await get_ws_client().reconfigure_zha_device(ieee)
+    failed = [b.get("cluster_name") for b in result["binds"] if not b.get("success", True)]
+    return {
+        "device_id": device_id,
+        "name": device.get("name_by_user") or device.get("name"),
+        "ieee": ieee,
+        "completed": result["completed"],
+        "binds_ok": len(result["binds"]) - len(failed),
+        "binds_failed": failed,
+        "reporting_configured": [r.get("cluster_name") for r in result["reporting"]],
+    }
 
 
 # ---- Voice assistant exposure (Alexa / Google / Assist) --------------------
