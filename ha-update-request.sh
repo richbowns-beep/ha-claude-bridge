@@ -53,6 +53,12 @@ write_status() {  # state message [version_before version_after]
         | docker exec -i "$BRIDGE" sh -c "mkdir -p '$STATE_DIR' && cat > '$STATUS.tmp' && mv '$STATUS.tmp' '$STATUS'"
 }
 
+# ha-nightly-update.sh sources this file for the helpers above; stop here
+# when sourced.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+    return 0
+fi
+
 if [ "${1:-}" = "--check" ]; then
     echo "Bridge container: $(docker inspect -f '{{.State.Status}}' "$BRIDGE" 2>/dev/null || echo 'NOT FOUND')"
     if ha=$(find_ha_container); then
@@ -71,7 +77,7 @@ docker exec "$BRIDGE" test -f "$REQUEST" 2>/dev/null || exit 0
 
 # Take the request first, so a failure below can't make it repeat every run.
 docker exec "$BRIDGE" rm -f "$REQUEST"
-log "Update requested through the bridge."
+log "Update requested (${HA_UPDATE_SOURCE:-through the bridge})."
 
 if ! ha=$(find_ha_container 2>&1); then
     log "$ha"; ha=""

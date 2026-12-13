@@ -242,6 +242,38 @@ bash /mnt/user/appdata/ha-claude-bridge/ha-update-request.sh --check
 
 Updates are logged to `/var/log/ha-claude-bridge-update.log`.
 
+### Nightly Home Assistant updates
+
+`auto-update.sh` also runs `ha-nightly-update.sh`, so once a night (the
+first run after 04:00) Home Assistant updates itself if a new version is
+out. It:
+
+1. downloads the newest image for the container's tag and compares it with
+   the one running; if they match it stops there;
+2. skips brand-new monthly releases (`x.y.0`) and waits for the first fix
+   (`x.y.1`), since `.0` releases are the ones most likely to break things;
+3. takes a Home Assistant backup and doesn't update unless it succeeds;
+4. updates through `ha-update-request.sh` (so
+   `get_home_assistant_update_status` shows the result), waits for Home
+   Assistant to come back and leaves a notification there saying what
+   changed, or why it didn't update.
+
+It needs nothing beyond the auto-update setup above, and talks to Home
+Assistant using `HA_URL`/`HA_TOKEN` from `.env`, so `HA_URL` must work from
+the Unraid host itself (a LAN address does; a Docker container name
+doesn't). Settings in `.env`, read each night, no restart needed:
+
+- `HA_NIGHTLY_UPDATE=0` turns it off.
+- `HA_NIGHTLY_ALLOW_DOT_ZERO=1` takes `.0` releases straight away.
+
+To see what it would do right now, without changing anything:
+
+```
+bash /mnt/user/appdata/ha-claude-bridge/ha-nightly-update.sh --check
+```
+
+Its log is `/var/log/ha-claude-bridge-update.log`, with the bridge's own.
+
 ## Set up Unraid access (optional)
 
 1. Check the Unraid API is there. It's built into Unraid OS 7.2 and later.
