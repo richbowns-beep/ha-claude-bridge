@@ -433,8 +433,30 @@ async def remove_device(device_id: str) -> dict:
     and id with the user in plain language first (use list_devices to find
     it). Devices still actively provided by a live integration connection
     may be recreated automatically; this is intended for dead/leftover
-    devices (e.g. one that's been unpaired or removed)."""
-    return await get_ws_client().remove_device(device_id)
+    devices (e.g. one that's been unpaired or removed).
+
+    Zigbee (ZHA) devices refuse the generic registry removal ("Config
+    entry does not support device removal"), so for those this calls
+    ZHA's own zha.remove service with the device's IEEE address — what
+    the "Remove" option on a ZHA device's page does. If the device is
+    still paired it is told to leave the network; an unplugged one is
+    just dropped. It can be paired again later like a new device."""
+    ws = get_ws_client()
+    device = await ws.get_device(device_id)
+    ieee = next(
+        (conn_id for conn_type, conn_id in device.get("connections", []) if conn_type == "zigbee"),
+        None,
+    )
+    if ieee is not None:
+        await get_client().call_service("zha", "remove", data={"ieee": ieee})
+        return {
+            "removed": True,
+            "device_id": device_id,
+            "name": device.get("name_by_user") or device.get("name"),
+            "ieee": ieee,
+            "via": "zha.remove",
+        }
+    return await ws.remove_device(device_id)
 
 
 @mcp.tool()
