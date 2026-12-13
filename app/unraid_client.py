@@ -65,7 +65,9 @@ class UnraidClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def query(self, query: str, variables: dict | None = None) -> dict:
+    async def query(
+        self, query: str, variables: dict | None = None, timeout: float | None = None
+    ) -> dict:
         """Run a GraphQL query/mutation and return its `data`.
 
         Raises UnraidError if the request fails or the response carries any
@@ -74,9 +76,14 @@ class UnraidClient:
         if variables:
             payload["variables"] = variables
         try:
-            resp = await self._client.post("/graphql", json=payload)
+            if timeout is None:
+                resp = await self._client.post("/graphql", json=payload)
+            else:
+                resp = await self._client.post("/graphql", json=payload, timeout=timeout)
         except httpx.TimeoutException:
-            raise UnraidError(f"Unraid ({self._base}) didn't answer within 20 s") from None
+            raise UnraidError(
+                f"Unraid ({self._base}) didn't answer within {timeout or 20:.0f} s"
+            ) from None
         except httpx.HTTPError as exc:
             raise UnraidError(
                 f"Couldn't reach Unraid at {self._base}: {type(exc).__name__}: {exc}"
