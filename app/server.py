@@ -9,8 +9,11 @@ In Docker, gunicorn/uvicorn serves `app` from this module (see Dockerfile).
 
 from __future__ import annotations
 
+import json
 import os
 import re
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
@@ -912,6 +915,77 @@ async def set_backup_config(
         "changed": sorted(changes),
         "before": (before or {}).get("config", before),
         "after": (after or {}).get("config", after),
+    }
+
+
+# ---- Home Assistant updates (via the Unraid host) ------------------------
+#
+# Home Assistant runs as a Docker container on Unraid, so it can't update
+# itself and this bridge deliberately has no access to Docker. Instead the
+# bridge leaves a request file in its own state folder; ha-update-request.sh,
+# run every 10 minutes on the Unraid host by auto-update.sh, reads it with
+# `docker exec`, runs Unraid's own container updater (the Docker tab's
+# "Update" button) and writes the outcome back to the status file.
+
+STATE_DIR = Path(os.environ.get("BRIDGE_STATE_DIR", "/srv/state"))
+UPDATE_REQUEST = STATE_DIR / "ha-update-request.json"
+UPDATE_STATUS = STATE_DIR / "ha-update-status.json"
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+async def _ha_version() -> str | None:
+    try:
+        return (await get_client().config()).get("version")
+    except Exception:
+        return None
+
+
+@mcp.tool()
+async def request_home_assistant_update() -> dict:
+    """Ask the Unraid server to update the Home Assistant container to the
+    newest image — the same as its Docker tab's "Update" button. Home
+    Assistant restarts, so devices and automations pause for a few minutes.
+    Always get Rich's explicit yes first, and suggest a backup beforehand
+    (backup.create_automatic via call_service).
+
+    The Unraid server picks the request up within about 10 minutes. Follow
+    progress with get_home_assistant_update_status."""
+    if UPDATE_REQUEST.exists():
+        return {"requested": False, "reason": "An update is already waiting to be picked up.",
+                "request": _read_json(UPDATE_REQUEST)}
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    request = {
+        "requested_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "version_before": await _ha_version(),
+    }
+    tmp = UPDATE_REQUEST.with_suffix(".tmp")
+    tmp.write_text(json.dumps(request))
+    tmp.replace(UPDATE_REQUEST)
+    return {
+        "requested": True,
+        **request,
+        "next": "The Unraid server checks every 10 minutes. Home Assistant will be "
+        "unavailable for a few minutes while it restarts.",
+    }
+
+
+@mcp.tool()
+async def get_home_assistant_update_status() -> dict:
+    """Report on Home Assistant updates requested with
+    request_home_assistant_update: whether a request is still waiting for
+    the Unraid server, the outcome of the last update it ran (state is
+    "in_progress", "done" or "failed", with a message), and the version
+    Home Assistant is running now (None while it's restarting)."""
+    return {
+        "pending_request": _read_json(UPDATE_REQUEST),
+        "last_update": _read_json(UPDATE_STATUS),
+        "running_version": await _ha_version(),
     }
 
 
