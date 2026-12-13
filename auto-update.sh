@@ -17,6 +17,9 @@ flock -n 9 || exit 0
 # Carry out any Home Assistant update requested through the bridge. Its
 # failures are logged but mustn't stop the bridge's own update below.
 bash ./ha-update-request.sh || true
+# Once a night (first run after 04:00): update Home Assistant if a new
+# version is out, after taking a backup. Same rule about failures.
+bash ./ha-nightly-update.sh || true
 
 git() { command git -c safe.directory="$PWD" "$@"; }
 
