@@ -18,6 +18,7 @@ from mcp.server.fastmcp import FastMCP
 from .auth import protect
 from .ha_client import HAClient
 from .ha_ws_client import HAWebSocketClient, HAWebSocketError
+from . import unraid_tools
 
 WEEKDAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
@@ -35,7 +36,14 @@ mcp = FastMCP(
         "say), don't just hand Rich manual steps: propose adding a tool to "
         "this bridge (GitHub repo richbowns-beep/ha-claude-bridge) so it can "
         "be done here in future, and only fall back to manual steps if that "
-        "isn't possible."
+        "isn't possible. "
+        "The unraid_* tools look after Rich's Unraid server (which also runs "
+        "Home Assistant and this bridge): use unraid_check_health for "
+        "routine maintenance checks and explain each issue it finds, what "
+        "it means and what to do about it, in plain language. These tools "
+        "are read-only; if a fix needs the server changed (restarting or "
+        "updating a container, starting a parity check), say what you'd do "
+        "and offer to add that tool to the bridge rather than guessing."
     ),
     host="0.0.0.0",
     port=int(os.environ.get("PORT", "8000")),
@@ -958,6 +966,8 @@ async def get_error_log(search: str | None = None, limit: int = 20) -> list[dict
     entries = sorted(entries, key=lambda e: e.get("timestamp") or 0, reverse=True)
     return entries[:limit]
 
+
+unraid_tools.register(mcp)
 
 app = protect(mcp.streamable_http_app())
 
