@@ -14,6 +14,10 @@ cd "$(dirname "$(readlink -f "$0")")"
 exec 9>/tmp/ha-claude-bridge-update.lock
 flock -n 9 || exit 0
 
+# Carry out any Home Assistant update requested through the bridge. Its
+# failures are logged but mustn't stop the bridge's own update below.
+bash ./ha-update-request.sh || true
+
 git() { command git -c safe.directory="$PWD" "$@"; }
 
 branch=$(git rev-parse --abbrev-ref HEAD)

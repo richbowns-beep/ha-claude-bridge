@@ -222,6 +222,26 @@ reboots. To turn it off, delete that file and run `update_cron`.
 Anything merged into `main` then reaches your house within about 10
 minutes, so only merge code you'd trust with control of your devices.
 
+### Updating Home Assistant itself
+
+Home Assistant runs as an Unraid Docker container, so it can't update
+itself, and the bridge deliberately has no Docker access. Instead Claude's
+`request_home_assistant_update` tool leaves a request inside the bridge
+container. `auto-update.sh` (every 10 minutes) runs `ha-update-request.sh`,
+which picks the request up with `docker exec`, runs Unraid's own container
+updater (the Docker tab's "Update" button: pull the newest image, recreate
+the container from its template) and writes the result back, which
+`get_home_assistant_update_status` reports. Claude is told to ask before
+requesting an update and to suggest a backup first.
+
+To see what it would do, without changing anything:
+
+```
+bash /mnt/user/appdata/ha-claude-bridge/ha-update-request.sh --check
+```
+
+Updates are logged to `/var/log/ha-claude-bridge-update.log`.
+
 ## Set up Unraid access (optional)
 
 1. Check the Unraid API is there. It's built into Unraid OS 7.2 and later.
