@@ -21,7 +21,7 @@ from mcp.server.fastmcp import FastMCP
 from .auth import protect
 from .ha_client import HAClient
 from .ha_ws_client import HAWebSocketClient, HAWebSocketError
-from . import unraid_actions, unraid_tools
+from . import unraid_actions, unraid_auto_update, unraid_tools
 
 WEEKDAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
@@ -1046,7 +1046,9 @@ async def get_error_log(search: str | None = None, limit: int = 20) -> list[dict
 unraid_tools.register(mcp)
 unraid_actions.register(mcp)
 
-app = protect(mcp.streamable_http_app())
+app = mcp.streamable_http_app()
+unraid_auto_update.install(app, get_client, mcp)
+app = protect(app)
 
 
 if __name__ == "__main__":

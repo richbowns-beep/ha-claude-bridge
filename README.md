@@ -92,6 +92,11 @@ And these change the server (only if the API key is allowed to, see below):
   or every one with an update waiting. Updates can take minutes, so they
   run in the background: the tool waits ~45 s, then hands back a job id.
 - `unraid_container_jobs` — how those restarts/updates went.
+- `unraid_parity_check` — start, pause, resume or cancel a parity check
+  (Main → Array Operation). Starts a read-only check unless you ask for
+  one that also corrects parity.
+- `unraid_auto_update_status` — the nightly automatic container updates
+  (below): on or off, next run, what they skip, and what the last run did.
 
 The bridge refuses to restart or update itself and its `cloudflared`
 tunnel (that would cut off the chat that asked, and the bridge's image is
@@ -256,6 +261,30 @@ bash /mnt/user/appdata/ha-claude-bridge/ha-update-request.sh --check
 
 Updates are logged to `/var/log/ha-claude-bridge-update.log`.
 
+### Nightly container updates
+
+The bridge also keeps your other Unraid containers up to date by itself.
+Once a night, in the hour set by `UNRAID_AUTO_UPDATE_HOUR` (default 05:00,
+in Home Assistant's time zone, so after the 04:00 Home Assistant update),
+it asks Unraid which containers have a newer image and updates them one
+at a time with Unraid's own updater, as `unraid_update_containers` does.
+It then leaves a notification in Home Assistant listing what it updated,
+or what failed.
+
+It never touches the bridge, its `cloudflared` tunnel or Home Assistant
+(which has its own nightly update with a backup first, below). It runs
+inside the bridge, so it needs the API key's **Docker → Update** permission
+and nothing on the Unraid host. Settings in `.env` (run `update.sh` after
+changing them):
+
+- `UNRAID_AUTO_UPDATE=0` turns it off.
+- `UNRAID_AUTO_UPDATE_HOUR=3` changes the hour (0–23).
+- `UNRAID_AUTO_UPDATE_EXCLUDE=Plex-Media-Server,Radarr` leaves those
+  containers alone; update them by hand or by asking Claude.
+
+Ask Claude "what did the container auto-update do?" to see the last run
+(`unraid_auto_update_status`).
+
 ### Nightly Home Assistant updates
 
 `auto-update.sh` also runs `ha-nightly-update.sh`, so once a night (the
@@ -303,6 +332,11 @@ Its log is `/var/log/ha-claude-bridge-update.log`, with the bridge's own.
    Permission). That allows starting, stopping, restarting and updating
    containers, but not deleting them or touching anything else. You can
    edit an existing key to add it.
+
+   To let Claude start, pause and cancel parity checks, also add
+   **Array → Update**. Be aware this permission covers the whole array
+   API, which includes starting and stopping the array; the bridge only
+   uses it for parity checks.
 3. Add to `.env` on the Unraid box
    (`/mnt/user/appdata/ha-claude-bridge/.env`):
 
