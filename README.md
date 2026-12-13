@@ -62,10 +62,10 @@ write automation/scene definitions on your behalf.
   unless called with `apply=true`; matches whole ids only, inside
   templates too. YAML-mode dashboards are reported but not changed.
 
-### Unraid server tools (optional, read-only)
+### Unraid server tools (optional)
 
 The same bridge can also look after the Unraid server it runs on, through
-the [Unraid API](https://docs.unraid.net/API/). All of these only read:
+the [Unraid API](https://docs.unraid.net/API/). These only read:
 
 - `unraid_check_health` — the maintenance check: a list of anything that
   needs attention, worst first. Covers the array not started, disabled or
@@ -83,6 +83,20 @@ the [Unraid API](https://docs.unraid.net/API/). All of these only read:
 - `unraid_list_notifications` — Unraid's own notifications (the bell).
 - `unraid_parity_history`, `unraid_list_shares`, `unraid_list_vms`.
 - `unraid_list_logs`, `unraid_read_log` — the syslog and other logs.
+
+And these change the server (only if the API key is allowed to, see below):
+
+- `unraid_restart_container` — restart (or start) containers.
+- `unraid_update_containers` — update containers to their newest image
+  with Unraid's own updater (the Docker tab's "Update" button), by name
+  or every one with an update waiting. Updates can take minutes, so they
+  run in the background: the tool waits ~45 s, then hands back a job id.
+- `unraid_container_jobs` — how those restarts/updates went.
+
+The bridge refuses to restart or update itself and its `cloudflared`
+tunnel (that would cut off the chat that asked, and the bridge's image is
+built locally, so `update.sh` updates it). Set
+`UNRAID_PROTECTED_CONTAINERS` in `.env` to change that list.
 
 See [Set up Unraid access](#set-up-unraid-access-optional) to switch these on.
 
@@ -283,6 +297,12 @@ Its log is `/var/log/ha-claude-bridge-update.log`, with the bridge's own.
    Access** → **API Keys** → **Create**. Name it e.g. `claude-bridge` and
    give it the **Viewer** role. A Viewer key can't change anything on the
    server, whatever the bridge asks for.
+
+   To let Claude restart and update containers too, also add the
+   permission **Docker → Update** to the key (under Permissions → Add
+   Permission). That allows starting, stopping, restarting and updating
+   containers, but not deleting them or touching anything else. You can
+   edit an existing key to add it.
 3. Add to `.env` on the Unraid box
    (`/mnt/user/appdata/ha-claude-bridge/.env`):
 

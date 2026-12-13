@@ -21,7 +21,7 @@ from mcp.server.fastmcp import FastMCP
 from .auth import protect
 from .ha_client import HAClient
 from .ha_ws_client import HAWebSocketClient, HAWebSocketError
-from . import unraid_tools
+from . import unraid_actions, unraid_tools
 
 WEEKDAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
@@ -43,10 +43,12 @@ mcp = FastMCP(
         "The unraid_* tools look after Rich's Unraid server (which also runs "
         "Home Assistant and this bridge): use unraid_check_health for "
         "routine maintenance checks and explain each issue it finds, what "
-        "it means and what to do about it, in plain language. These tools "
-        "are read-only; if a fix needs the server changed (restarting or "
-        "updating a container, starting a parity check), say what you'd do "
-        "and offer to add that tool to the bridge rather than guessing."
+        "it means and what to do about it, in plain language. "
+        "unraid_restart_container and unraid_update_containers change the "
+        "server: name the containers and get Rich's explicit yes before "
+        "calling them. Other fixes that need the server changed (starting "
+        "a parity check, say): say what you'd do and offer to add that "
+        "tool to the bridge rather than guessing."
     ),
     host="0.0.0.0",
     port=int(os.environ.get("PORT", "8000")),
@@ -1042,6 +1044,7 @@ async def get_error_log(search: str | None = None, limit: int = 20) -> list[dict
 
 
 unraid_tools.register(mcp)
+unraid_actions.register(mcp)
 
 app = protect(mcp.streamable_http_app())
 
