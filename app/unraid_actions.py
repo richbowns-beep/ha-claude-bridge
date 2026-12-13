@@ -1,7 +1,9 @@
-"""Unraid Docker container actions: restart and update.
+"""Unraid actions that change the server: restarting and updating Docker
+containers, and starting/pausing/resuming/cancelling parity checks.
 
-These change the server, so they need an API key with the Docker "Update"
-permission (DOCKER: UPDATE_ANY) on top of the read-only Viewer role.
+These need more than the read-only Viewer role: Docker -> Update
+(DOCKER: UPDATE_ANY) for containers, Array -> Update (ARRAY: UPDATE_ANY)
+for parity checks.
 
 An update pulls a new image and recreates the container using Unraid's own
 updater (the Docker tab's "Update" button), which can take minutes: longer
@@ -22,13 +24,29 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from .unraid_client import UnraidError
-from .unraid_tools import Q_CONTAINER_UPDATES, Q_CONTAINERS, _container_name, get_unraid
+from .unraid_tools import (
+    Q_CONTAINER_UPDATES,
+    Q_CONTAINERS,
+    _container_name,
+    _shape_parity,
+    get_unraid,
+)
 
 _FIELDS = "id names state status"
 M_RESTART = f"mutation ($id: PrefixedID!) {{ docker {{ restart(id: $id) {{ {_FIELDS} }} }} }}"
 M_START = f"mutation ($id: PrefixedID!) {{ docker {{ start(id: $id) {{ {_FIELDS} }} }} }}"
 M_STOP = f"mutation ($id: PrefixedID!) {{ docker {{ stop(id: $id) {{ {_FIELDS} }} }} }}"
 M_UPDATE = f"mutation ($id: PrefixedID!) {{ docker {{ updateContainer(id: $id) {{ {_FIELDS} }} }} }}"
+
+Q_PARITY_STATUS = """
+query { array { state parityCheckStatus { status progress running paused correcting errors date duration speed } } }
+"""
+M_PARITY = {
+    "start": "mutation ($correct: Boolean!) { parityCheck { start(correct: $correct) } }",
+    "pause": "mutation { parityCheck { pause } }",
+    "resume": "mutation { parityCheck { resume } }",
+    "cancel": "mutation { parityCheck { cancel } }",
+}
 
 RESTART_TIMEOUT = 120.0
 UPDATE_TIMEOUT = 900.0
@@ -74,6 +92,39 @@ def _friendly(exc: Exception) -> str:
             "tab's Update button."
         )
     return msg
+
+
+def _friendly_parity(exc: Exception) -> str:
+    msg = str(exc)
+    if "forbidden" in msg.lower() or "permission" in msg.lower():
+        return (
+            "The Unraid API key isn't allowed to control parity checks. In the "
+            "Unraid web UI go to Settings -> Management Access -> API Keys, "
+            "edit the bridge's key and add the permission Array -> Update "
+            f"(keep the Viewer role). Detail: {msg}"
+        )
+    if "Cannot query field" in msg and "parityCheck" in msg:
+        return (
+            "This Unraid API version can't control parity checks; updating "
+            "Unraid OS (or the Unraid Connect plugin) adds it. Until then use "
+            f"Main -> Array Operation -> Check. Detail: {msg}"
+        )
+    return msg
+
+
+async def _parity_status() -> tuple[str | None, dict]:
+    data = await get_unraid().query(Q_PARITY_STATUS)
+    array = data.get("array") or {}
+    return array.get("state"), array.get("parityCheckStatus") or {}
+
+
+def _parity_state(p: dict) -> str:
+    """running / paused / idle, from parityCheckStatus."""
+    if p.get("paused") or p.get("status") == "PAUSED":
+        return "paused"
+    if p.get("running") or p.get("status") == "RUNNING":
+        return "running"
+    return "idle"
 
 
 async def _resolve(names: list[str]) -> tuple[list[dict], list[str]]:
@@ -151,7 +202,8 @@ async def _run_job(job: dict, containers: list[dict], action) -> None:
     job["state"] = "done" if all(r["ok"] for r in job["results"]) else "done with problems"
 
 
-async def _start_job(action_name: str, containers: list[dict], action, problems: list[str]) -> dict:
+def _new_job(action_name: str, containers: list[dict], problems: list[str]) -> dict:
+    """Record a job so unraid_container_jobs can report on it."""
     job_id = next(_job_ids)
     job = {
         "job_id": job_id,
@@ -168,6 +220,12 @@ async def _start_job(action_name: str, containers: list[dict], action, problems:
     _jobs[job_id] = job
     for old in sorted(_jobs)[:-_MAX_JOBS]:
         _jobs.pop(old, None)
+    return job
+
+
+async def _start_job(action_name: str, containers: list[dict], action, problems: list[str]) -> dict:
+    job = _new_job(action_name, containers, problems)
+    job_id = job["job_id"]
     task = asyncio.create_task(_run_job(job, containers, action))
     _tasks[job_id] = task
     task.add_done_callback(lambda _t, j=job_id: _tasks.pop(j, None))
@@ -239,9 +297,76 @@ def register(mcp: FastMCP) -> None:
         return await _start_job("update", found, _update_one, problems)
 
     @mcp.tool()
+    async def unraid_parity_check(action: str, correct: bool = False) -> dict:
+        """Start, pause, resume or cancel a parity check on the Unraid
+        array: the same as Main -> Array Operation in the web UI. A check
+        reads every disk for several hours (often 12+ on big arrays) and
+        slows the server down meanwhile, so suggest starting it in the
+        evening or overnight. Always tell Rich what you're about to do and
+        get an explicit yes first.
+
+        Args:
+            action: "start", "pause", "resume" or "cancel".
+            correct: only for "start". False (the default, and what to use
+                for routine checks) only reports parity errors. True also
+                rewrites parity to fix them: use it only if Rich asks, e.g.
+                after an unclean shutdown has been looked into.
+        """
+        action = action.strip().lower()
+        if action not in M_PARITY:
+            raise ValueError('action must be "start", "pause", "resume" or "cancel".')
+        try:
+            array_state, before = await _parity_status()
+        except UnraidError as exc:
+            raise UnraidError(_friendly_parity(exc)) from None
+        state = _parity_state(before)
+        refuse = None
+        if action == "start" and array_state and array_state != "STARTED":
+            refuse = f"The array isn't started (it's {array_state}), so a parity check can't run."
+        elif action == "start" and state != "idle":
+            refuse = f"A parity check is already {state} ({before.get('progress')}% done)."
+        elif action == "pause" and state != "running":
+            refuse = "No parity check is running, so there's nothing to pause."
+        elif action == "resume" and state != "paused":
+            refuse = "No parity check is paused, so there's nothing to resume."
+        elif action == "cancel" and state == "idle":
+            refuse = "No parity check is running or paused, so there's nothing to cancel."
+        if refuse:
+            return {"done": False, "reason": refuse, "parity_check": _shape_parity(before)}
+
+        variables = {"correct": bool(correct)} if action == "start" else None
+        try:
+            await get_unraid().query(M_PARITY[action], variables, timeout=60.0)
+        except UnraidError as exc:
+            raise UnraidError(_friendly_parity(exc)) from None
+
+        # Unraid takes a moment to report the new state.
+        expected = {"start": "running", "pause": "paused", "resume": "running", "cancel": "idle"}[action]
+        after = before
+        for _ in range(10):
+            await asyncio.sleep(1.5)
+            _, after = await _parity_status()
+            if _parity_state(after) == expected:
+                break
+        result = {
+            "done": True,
+            "action": action,
+            "parity_check": _shape_parity(after),
+        }
+        if action == "start":
+            result["correcting"] = bool(correct)
+        if _parity_state(after) != expected:
+            result["note"] = (
+                f"Unraid accepted the request but still reports the check as "
+                f"{_parity_state(after)}; check again with unraid_status in a minute."
+            )
+        return result
+
+    @mcp.tool()
     async def unraid_container_jobs(job_id: int | None = None) -> Any:
         """Report on container restarts/updates started by
-        unraid_restart_container or unraid_update_containers: which are
+        unraid_restart_container, unraid_update_containers or the nightly
+        automatic update: which are
         still running, and each container's result. Omit job_id for the
         recent jobs, newest first. Jobs are forgotten when the bridge
         restarts."""
