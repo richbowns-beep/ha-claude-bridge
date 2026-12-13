@@ -180,9 +180,50 @@ async def _restart_one(c: dict) -> dict:
             "state": after.get("state"), "status": after.get("status")}
 
 
+def _gave_up_waiting(exc: Exception) -> bool:
+    """Unraid's web server (nginx) stops waiting for the API after about a
+    minute and answers 504, but the update carries on behind it. Big images
+    hit this routinely."""
+    msg = str(exc)
+    return "-> 504" in msg or "-> 502" in msg or "didn't answer within" in msg
+
+
+async def _wait_for_update(name: str, wait: float = 900.0) -> dict | None:
+    """After a 504: wait for Unraid to report the container running on the
+    newest image. Returns the result, or None if it never does."""
+    client = get_unraid()
+    deadline = asyncio.get_running_loop().time() + wait
+    while asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(15)
+        try:
+            ups = (await client.query(Q_CONTAINER_UPDATES)).get("docker") or {}
+            cons = ((await client.query(Q_CONTAINERS)).get("docker") or {}).get("containers") or []
+        except UnraidError:
+            continue  # Unraid busy; try again
+        status = {s["name"].lstrip("/").lower(): s.get("updateStatus")
+                  for s in ups.get("containerUpdateStatuses") or []}
+        now = next((x for x in cons if _container_name(x).lower() == name.lower()), None)
+        if now and now.get("state") == "RUNNING" and status.get(name.lower()) == "UP_TO_DATE":
+            return {"container": name, "ok": True, "state": now.get("state"),
+                    "status": now.get("status"),
+                    "note": "Unraid's web server timed out, but the update finished."}
+    return None
+
+
 async def _update_one(c: dict) -> dict:
     name = _container_name(c)
-    data = await get_unraid().query(M_UPDATE, {"id": c["id"]}, timeout=UPDATE_TIMEOUT)
+    try:
+        data = await get_unraid().query(M_UPDATE, {"id": c["id"]}, timeout=UPDATE_TIMEOUT)
+    except UnraidError as exc:
+        if not _gave_up_waiting(exc):
+            raise
+        result = await _wait_for_update(name)
+        if result is None:
+            raise UnraidError(
+                "Unraid's web server timed out and the container still isn't "
+                "running on the new image after 15 minutes; check the Docker tab."
+            ) from None
+        return result
     after = (data.get("docker") or {}).get("updateContainer") or {}
     return {"container": name, "ok": after.get("state") == "RUNNING",
             "state": after.get("state"), "status": after.get("status")}
