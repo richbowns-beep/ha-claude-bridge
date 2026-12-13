@@ -200,8 +200,10 @@ async def call_service(
     immediate device control (e.g. domain='light', service='turn_on',
     entity_id='light.bedroom', data={'brightness_pct': 50}), activating a
     scene (domain='scene', service='turn_on', entity_id='scene.movie_night'),
-    etc. This acts immediately on the real device."""
-    return await get_client().call_service(domain, service, entity_id=entity_id, data=data)
+    etc. This acts immediately on the real device. A failed call raises
+    Home Assistant's own error message, e.g. "Failed to send request: device
+    did not respond" for a Zigbee device that's offline."""
+    return await get_ws_client().call_service(domain, service, entity_id=entity_id, data=data)
 
 
 # ---- Scheduling convenience tool ------------------------------------------

@@ -32,7 +32,16 @@ class HAClient:
         await self._client.aclose()
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
-        resp = await self._client.request(method, path, **kwargs)
+        try:
+            resp = await self._client.request(method, path, **kwargs)
+        except httpx.TimeoutException:
+            # str() of an httpx timeout is often empty, which surfaced as a
+            # blank "Error executing tool" message.
+            raise HAError(
+                f"{method} {path}: Home Assistant didn't answer within 15 s"
+            ) from None
+        except httpx.HTTPError as exc:
+            raise HAError(f"{method} {path}: {type(exc).__name__}: {exc}") from None
         if resp.status_code >= 400:
             raise HAError(f"{method} {path} -> {resp.status_code}: {resp.text[:500]}")
         if not resp.content:

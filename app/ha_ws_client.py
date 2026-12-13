@@ -48,8 +48,39 @@ class HAWebSocketClient:
                 if resp.get("id") != msg_id:
                     continue
                 if not resp.get("success", False):
-                    raise HAWebSocketError(f"{msg_type} -> {resp.get('error')}")
+                    error = resp.get("error") or {}
+                    detail = error.get("message") if isinstance(error, dict) else None
+                    raise HAWebSocketError(
+                        f"{msg_type} failed: {detail}" if detail else f"{msg_type} -> {error}"
+                    )
                 return resp.get("result")
+
+    async def call_service(
+        self,
+        domain: str,
+        service: str,
+        entity_id: str | None = None,
+        data: dict | None = None,
+        timeout: float = 60.0,
+    ) -> Any:
+        """Call a service over the WebSocket API. Unlike REST, which answers
+        a failed call with a bare 500 (and whose 15 s client timeout expires
+        before a slow Zigbee command fails), this returns Home Assistant's
+        own error message, e.g. "Failed to send request: device did not
+        respond"."""
+        kwargs: dict[str, Any] = {"domain": domain, "service": service}
+        if data:
+            kwargs["service_data"] = data
+        if entity_id:
+            kwargs["target"] = {"entity_id": entity_id}
+        try:
+            return await asyncio.wait_for(self._call("call_service", **kwargs), timeout)
+        except asyncio.TimeoutError:
+            raise HAWebSocketError(
+                f"{domain}.{service} got no answer from Home Assistant within "
+                f"{timeout:.0f} s. The device may not be responding; check "
+                "get_error_log in a minute."
+            ) from None
 
     async def list_devices(self) -> list[dict]:
         return await self._call("config/device_registry/list")
