@@ -17,7 +17,7 @@ from mcp.server.fastmcp import FastMCP
 
 from .auth import protect
 from .ha_client import HAClient
-from .ha_ws_client import HAWebSocketClient
+from .ha_ws_client import HAWebSocketClient, HAWebSocketError
 
 WEEKDAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
@@ -880,3 +880,213 @@ app = protect(mcp.streamable_http_app())
 
 if __name__ == "__main__":
     mcp.run(transport="streamable-http")
+
+
+# ---- Dashboards (Lovelace) ------------------------------------------------
+#
+# Dashboards live in Home Assistant's frontend storage, reachable only over
+# the WebSocket API. Their configs are nested views -> cards -> entities, in
+# which an entity can appear as a plain string ("switch.x"), as a value
+# ({"entity": "switch.x"}) or inside a template string, so the helpers below
+# walk the whole structure rather than assuming a layout.
+
+_ENTITY_ID_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+
+
+def _dashboard_ref(url_path: str | None) -> str:
+    return url_path or "(default)"
+
+
+async def _all_dashboards() -> list[dict]:
+    """Every dashboard, the default one first, as {url_path, title, mode}."""
+    out = [{"url_path": None, "title": "Overview (default)", "mode": None}]
+    for d in await get_ws_client().list_dashboards():
+        out.append({"url_path": d.get("url_path"), "title": d.get("title"), "mode": d.get("mode")})
+    return out
+
+
+async def _load_dashboard(url_path: str | None) -> dict | None:
+    """A dashboard's config, or None if Home Assistant generates it itself
+    (nothing stored, so nothing can be stale)."""
+    try:
+        return await get_ws_client().get_dashboard_config(url_path)
+    except HAWebSocketError as e:
+        if "config_not_found" in str(e):
+            return None
+        raise
+
+
+def _walk_strings(node: Any, path: str = ""):
+    """Yield (path, string) for every string value in a nested config."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from _walk_strings(v, f"{path}.{k}" if path else str(k))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from _walk_strings(v, f"{path}[{i}]")
+    elif isinstance(node, str):
+        yield path, node
+
+
+def _view_label(config: dict, path: str) -> str | None:
+    m = re.match(r"views\[(\d+)\]", path)
+    if not m:
+        return None
+    views = config.get("views") or []
+    i = int(m.group(1))
+    if i >= len(views):
+        return None
+    view = views[i]
+    return view.get("title") or view.get("path") or f"view {i + 1}"
+
+
+@mcp.tool()
+async def list_dashboards() -> list[dict]:
+    """List Home Assistant's dashboards (Settings -> Dashboards), including
+    the default "Overview". `url_path` is what the other dashboard tools
+    take (null for the default). `auto_generated` means Home Assistant
+    builds that dashboard itself, so it has no stored cards to edit or go
+    stale; `mode` "yaml" means it is read from files and can't be saved
+    from here."""
+    out = []
+    for d in await _all_dashboards():
+        config = await _load_dashboard(d["url_path"])
+        views = (config or {}).get("views") or []
+        out.append({
+            **d,
+            "auto_generated": config is None,
+            "views": [v.get("title") or v.get("path") for v in views],
+        })
+    return out
+
+
+@mcp.tool()
+async def get_dashboard(url_path: str | None = None) -> dict:
+    """Get one dashboard's full config (its views and cards). Omit url_path
+    for the default dashboard. Use this before set_dashboard, which
+    replaces the whole config."""
+    config = await _load_dashboard(url_path)
+    if config is None:
+        raise ValueError(
+            f"Dashboard {_dashboard_ref(url_path)} is generated automatically by Home "
+            "Assistant and has no stored config."
+        )
+    return config
+
+
+@mcp.tool()
+async def check_dashboards() -> list[dict]:
+    """Find dashboard cards that point at entities which no longer exist —
+    the ones that show "Entity not available" — e.g. after an entity_id
+    was changed or a device removed. Checks every stored dashboard. For
+    each broken reference returns the dashboard, the view, where in the
+    config it is, and the missing entity_id; use replace_entity_in_dashboards
+    to repoint it (list_entities helps find the new id)."""
+    states = await get_client().get_states()
+    existing = {s["entity_id"] for s in states}
+    domains = {e.split(".", 1)[0] for e in existing}
+    problems = []
+    for d in await _all_dashboards():
+        config = await _load_dashboard(d["url_path"])
+        if config is None:
+            continue
+        for path, value in _walk_strings(config):
+            if (
+                _ENTITY_ID_RE.match(value)
+                and value.split(".", 1)[0] in domains
+                and value not in existing
+            ):
+                problems.append({
+                    "dashboard": _dashboard_ref(d["url_path"]),
+                    "dashboard_title": d["title"],
+                    "view": _view_label(config, path),
+                    "location": path,
+                    "missing_entity_id": value,
+                })
+    return problems
+
+
+@mcp.tool()
+async def replace_entity_in_dashboards(
+    old_entity_id: str,
+    new_entity_id: str,
+    url_path: str | None = None,
+    all_dashboards: bool = True,
+    apply: bool = False,
+) -> dict:
+    """Repoint dashboard cards from one entity_id to another — the fix after
+    an entity_id changes. Replaces the id wherever it appears (card
+    entities, entity rows, templates), and only as a whole id, so
+    "switch.x" never touches "switch.x_child_lock".
+
+    By default this is a dry run: it reports what would change and changes
+    nothing. Show the user that, and call again with apply=true once they
+    agree. YAML-mode dashboards are reported but can't be saved from here.
+
+    Args:
+        old_entity_id: the id the cards use now.
+        new_entity_id: the id to use instead.
+        url_path: one dashboard to change (null = the default one); only
+            used when all_dashboards is false.
+        all_dashboards: change every dashboard (default true).
+        apply: actually save the changes (default false = dry run).
+    """
+    pattern = re.compile(r"(?<![\w.])" + re.escape(old_entity_id) + r"(?![\w])")
+    targets = await _all_dashboards()
+    if not all_dashboards:
+        targets = [d for d in targets if d["url_path"] == url_path]
+        if not targets:
+            raise ValueError(f"No dashboard with url_path {url_path!r}")
+
+    def _replace(node: Any, hits: list) -> Any:
+        if isinstance(node, dict):
+            return {k: _replace(v, hits) for k, v in node.items()}
+        if isinstance(node, list):
+            return [_replace(v, hits) for v in node]
+        if isinstance(node, str):
+            new, n = pattern.subn(new_entity_id, node)
+            if n:
+                hits.append(n)
+            return new
+        return node
+
+    results = []
+    for d in targets:
+        config = await _load_dashboard(d["url_path"])
+        if config is None:
+            continue
+        hits: list[int] = []
+        updated = _replace(config, hits)
+        if not hits:
+            continue
+        entry = {
+            "dashboard": _dashboard_ref(d["url_path"]),
+            "dashboard_title": d["title"],
+            "replacements": sum(hits),
+            "saved": False,
+        }
+        if d["mode"] == "yaml":
+            entry["note"] = "YAML-mode dashboard: edit its file in Home Assistant instead."
+        elif apply:
+            await get_ws_client().save_dashboard_config(d["url_path"], updated)
+            entry["saved"] = True
+        results.append(entry)
+    return {
+        "old_entity_id": old_entity_id,
+        "new_entity_id": new_entity_id,
+        "dry_run": not apply,
+        "dashboards": results,
+    }
+
+
+@mcp.tool()
+async def set_dashboard(config: dict, url_path: str | None = None) -> Any:
+    """Replace a dashboard's whole config (views and cards); it shows up
+    immediately. Always get_dashboard first and change only what was asked,
+    since anything left out is deleted. Describe the change to the user in
+    plain language and wait for a yes before calling. For simply
+    repointing cards at a renamed entity, use replace_entity_in_dashboards.
+    Omit url_path for the default dashboard."""
+    if not isinstance(config.get("views"), list):
+        raise ValueError("config must contain a 'views' list (as get_dashboard returns).")
+    return await get_ws_client().save_dashboard_config(url_path, config)

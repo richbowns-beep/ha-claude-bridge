@@ -52,6 +52,15 @@ write automation/scene definitions on your behalf.
 - `get_backup_config` / `set_backup_config` — read and change automatic
   backups (Settings -> System -> Backups): schedule, how many to keep,
   where to store them, and whether to include the history database.
+- `list_dashboards` / `get_dashboard` / `set_dashboard` — read and edit
+  dashboards (Settings -> Dashboards) over the WebSocket API.
+  `set_dashboard` replaces a dashboard's whole config.
+- `check_dashboards` — find cards pointing at entities that no longer
+  exist (the ones showing "Entity not available").
+- `replace_entity_in_dashboards` — repoint cards from an old entity_id to
+  a new one across every dashboard, e.g. after `rename_entity`. A dry run
+  unless called with `apply=true`; matches whole ids only, inside
+  templates too. YAML-mode dashboards are reported but not changed.
 
 Every write tool applies immediately to your real devices — there's no
 staging/approval step inside the bridge itself. Claude has been instructed

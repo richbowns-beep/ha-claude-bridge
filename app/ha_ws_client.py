@@ -210,6 +210,22 @@ class HAWebSocketClient:
             "config/entity_registry/update", entity_id=entity_id, **changes
         )
 
+    async def list_dashboards(self) -> list[dict]:
+        """The dashboards added under Settings -> Dashboards. The default
+        "Overview" dashboard is not in this list."""
+        return await self._call("lovelace/dashboards/list")
+
+    async def get_dashboard_config(self, url_path: str | None) -> dict:
+        """A dashboard's full config (views and cards). url_path None means
+        the default dashboard. Raises HAWebSocketError (config_not_found)
+        for a dashboard Home Assistant generates automatically."""
+        return await self._call("lovelace/config", url_path=url_path, force=False)
+
+    async def save_dashboard_config(self, url_path: str | None, config: dict) -> Any:
+        """Replace a dashboard's whole config. Fails for YAML-mode dashboards,
+        which Home Assistant only reads from files."""
+        return await self._call("lovelace/config/save", url_path=url_path, config=config)
+
     async def remove_device(self, device_id: str) -> dict:
         """Remove a device from the registry by detaching it from every
         config entry it belongs to. This is how the HA UI's "Delete device"
