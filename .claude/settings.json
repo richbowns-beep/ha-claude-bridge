@@ -4,7 +4,10 @@
       "mcp__Notion__notion-create-pages",
       "mcp__Notion__notion-update-page",
       "mcp__Notion__notion-fetch",
-      "mcp__Notion__notion-search"
+      "mcp__Notion__notion-search",
+      "mcp__Notion__notion-create-comment",
+      "mcp__Notion__notion-get-comments",
+      "mcp__Notion__notion-update-comment"
     ]
   }
 }
