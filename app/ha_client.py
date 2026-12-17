@@ -110,3 +110,16 @@ class HAClient:
 
     async def reload_scenes(self) -> Any:
         return await self.call_service("scene", "reload")
+
+    # ---- Scripts ----------------------------------------------------------
+
+    async def get_script(self, script_id: str) -> dict:
+        return await self._request("GET", f"/api/config/script/config/{script_id}")
+
+    async def set_script(self, script_id: str, config: dict) -> Any:
+        """Create or fully replace a script. `script_id` is the object id,
+        so the entity becomes script.<script_id>."""
+        return await self._request("POST", f"/api/config/script/config/{script_id}", json=config)
+
+    async def reload_scripts(self) -> Any:
+        return await self.call_service("script", "reload")

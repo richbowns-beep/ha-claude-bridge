@@ -23,6 +23,7 @@ write automation/scene definitions on your behalf.
 - `get_automation` / `set_automation` / `delete_automation` — full
   automation authoring for anything schedule_entity can't express
 - `get_scene` / `set_scene` / `delete_scene` — scene authoring
+- `get_script` / `set_script` — script authoring (scripts can be run by Alexa/Google voice, unlike automations)
 - `list_devices`, `list_registry_entities`, `remove_device` — read and
   manage Home Assistant's **device/entity registry** (over its WebSocket
   API, since the REST API doesn't expose this at all). This is the data

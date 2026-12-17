@@ -365,6 +365,47 @@ async def delete_scene(scene_id: str) -> Any:
     return result
 
 
+_SCRIPT_ID_RE = re.compile(r"^[a-z0-9_]+$")
+
+
+@mcp.tool()
+async def get_script(script_id: str) -> dict:
+    """Get the raw config of one script by its id, the part after "script."
+    (e.g. "goodnight" for script.goodnight)."""
+    return await get_client().get_script(script_id)
+
+
+@mcp.tool()
+async def set_script(
+    script_id: str,
+    alias: str,
+    sequence: list[dict],
+    mode: str = "single",
+    description: str = "",
+    icon: str | None = None,
+) -> Any:
+    """Create a new script or fully replace an existing one. The entity is
+    script.<script_id> (lowercase letters, digits and underscores only).
+    `sequence` uses the same action structure as an automation's actions.
+    Scripts are what Alexa and Google can run by voice ("Alexa, turn on
+    <alias>"), unlike automations, so use one when a routine should be
+    voice-triggered. New scripts are exposed to voice assistants according
+    to their "expose new entities" settings; check with get_voice_exposure.
+    Applies immediately. Confirm the sequence with the user first."""
+    if not _SCRIPT_ID_RE.match(script_id):
+        raise ValueError("script_id must use only lowercase letters, digits and underscores.")
+    if mode not in {"single", "restart", "queued", "parallel"}:
+        raise ValueError("mode must be single, restart, queued or parallel.")
+    config: dict[str, Any] = {"alias": alias, "mode": mode, "sequence": sequence}
+    if description:
+        config["description"] = description
+    if icon:
+        config["icon"] = icon
+    result = await get_client().set_script(script_id, config)
+    await get_client().reload_scripts()
+    return result
+
+
 # ---- Device/entity registry (WebSocket API) --------------------------------
 #
 # Home Assistant's REST API has no visibility into the device/entity
