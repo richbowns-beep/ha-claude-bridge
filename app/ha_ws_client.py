@@ -167,6 +167,13 @@ class HAWebSocketClient:
         """Return the backup locations (agents) HA can write to."""
         return await self._call("backup/agents/info")
 
+    async def list_zha_devices(self) -> list[dict]:
+        """Return ZHA's own view of every Zigbee device (zha/devices): its
+        role (Coordinator/Router/EndDevice), link quality (lqi/rssi), when it
+        was last heard from, whether ZHA considers it available, and the
+        neighbour table each router reports."""
+        return await self._call("zha/devices")
+
     async def reconfigure_zha_device(self, ieee: str, timeout: float = 60.0) -> dict:
         """Re-interview and reconfigure a ZHA device: the same websocket
         command the "Reconfigure" button on a ZHA device page sends. ZHA has

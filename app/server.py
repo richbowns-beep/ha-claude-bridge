@@ -586,6 +586,109 @@ async def rename_entity(
 
 
 @mcp.tool()
+async def get_zigbee_network(search: str | None = None) -> dict:
+    """Read-only health view of the Zigbee (ZHA) mesh, straight from ZHA —
+    the data behind its network map, which HA's per-device LQI/RSSI sensors
+    don't show because they are disabled by default.
+
+    For each device: its role ("Router" relays for others, "EndDevice"
+    doesn't), power source, whether ZHA considers it available, how long
+    since it was last heard from, the link quality the coordinator last
+    measured (lqi 0-255, higher is better; rssi in dBm, closer to 0 is
+    better), and which router it is attached to (its parent, for end
+    devices). Routers also list how many neighbours they can hear and the
+    weakest of those links. Use it to find weak links, routers that nothing
+    uses, and end devices hanging off a poor parent.
+
+    Args:
+        search: case-insensitive substring match against the device's name.
+    """
+    import time as _time
+
+    devices = await get_ws_client().list_zha_devices()
+    now = _time.time()
+    by_ieee = {d.get("ieee"): d for d in devices}
+
+    def _name(d: dict | None) -> str | None:
+        if not d:
+            return None
+        return d.get("user_given_name") or d.get("name") or d.get("ieee")
+
+    # An end device's parent is the router that lists it as a "Child".
+    parent_of: dict[str, str] = {}
+    for d in devices:
+        for n in d.get("neighbors") or []:
+            if str(n.get("relationship", "")).lower() == "child":
+                parent_of[n.get("ieee")] = d.get("ieee")
+
+    out = []
+    for d in devices:
+        name = _name(d) or ""
+        if search and search.lower() not in name.lower():
+            continue
+        last_seen = d.get("last_seen")
+        ago = None
+        if isinstance(last_seen, (int, float)) and last_seen > 0:
+            ago = int(now - last_seen)
+        elif isinstance(last_seen, str):
+            from datetime import datetime
+
+            try:
+                ago = int(now - datetime.fromisoformat(last_seen).timestamp())
+            except ValueError:
+                ago = None
+        neighbors = d.get("neighbors") or []
+        n_lqis = [int(n["lqi"]) for n in neighbors if str(n.get("lqi", "")).isdigit()]
+        entry = {
+            "name": name,
+            "model": d.get("model"),
+            "manufacturer": d.get("manufacturer"),
+            "role": d.get("device_type"),
+            "power_source": d.get("power_source"),
+            "available": d.get("available"),
+            "last_seen_seconds_ago": ago,
+            "lqi": d.get("lqi"),
+            "rssi": d.get("rssi"),
+            "nwk": d.get("nwk"),
+            "ieee": d.get("ieee"),
+            "area_id": d.get("area_id"),
+            "device_id": d.get("device_reg_id"),
+        }
+        parent = parent_of.get(d.get("ieee"))
+        if parent:
+            entry["parent"] = _name(by_ieee.get(parent))
+        if d.get("device_type") in ("Router", "Coordinator"):
+            entry["neighbor_count"] = len(neighbors)
+            entry["weakest_neighbor_lqi"] = min(n_lqis) if n_lqis else None
+            entry["children"] = sorted(
+                filter(
+                    None,
+                    (
+                        _name(by_ieee.get(n.get("ieee")))
+                        for n in neighbors
+                        if str(n.get("relationship", "")).lower() == "child"
+                    ),
+                )
+            )
+        out.append(entry)
+
+    out.sort(key=lambda e: (e["role"] != "Coordinator", e["role"] != "Router", e["name"].lower()))
+    routers = [e for e in out if e["role"] == "Router"]
+    return {
+        "device_count": len(out),
+        "router_count": len(routers),
+        "end_device_count": sum(1 for e in out if e["role"] == "EndDevice"),
+        "unavailable": [e["name"] for e in out if e["available"] is False],
+        "weak_links": [
+            {"name": e["name"], "lqi": e["lqi"]}
+            for e in out
+            if str(e["lqi"]).isdigit() and int(e["lqi"]) < 100 and e["role"] != "Coordinator"
+        ],
+        "devices": out,
+    }
+
+
+@mcp.tool()
 async def reconfigure_device(device_id: str) -> dict:
     """Re-run ZHA's device reconfiguration for a Zigbee device — the same
     action as the "Reconfigure device" option on a device's page in the HA
