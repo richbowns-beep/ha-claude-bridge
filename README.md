@@ -15,6 +15,8 @@ write automation/scene definitions on your behalf.
 
 - `ha_status` — connectivity/version check
 - `list_entities`, `get_state` — look things up
+- `list_todo_items` — read the items on a to-do list, such as the Alexa shopping
+  list. Read-only; ticking off or removing items goes through `call_service`
 - `call_service` — general immediate control (turn on/off, set brightness,
   activate a scene, anything `domain.service`)
 - `schedule_entity` — the common case: "turn X on at 07:00 and off at

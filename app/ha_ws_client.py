@@ -55,6 +55,12 @@ class HAWebSocketClient:
                     )
                 return resp.get("result")
 
+    async def list_todo_items(self, entity_id: str) -> list[dict]:
+        """Items on one to-do list. REST can only return these through a
+        service call with a response, so use the todo WebSocket command."""
+        result = await self._call("todo/item/list", entity_id=entity_id)
+        return (result or {}).get("items", [])
+
     async def call_service(
         self,
         domain: str,
