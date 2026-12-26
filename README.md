@@ -55,6 +55,11 @@ write automation/scene definitions on your behalf.
 - `get_backup_config` / `set_backup_config` — read and change automatic
   backups (Settings -> System -> Backups): schedule, how many to keep,
   where to store them, and whether to include the history database.
+- `get_energy_dashboard` / `set_energy_meter` / `set_energy_dashboard` —
+  read and change the Energy dashboard (Settings -> Dashboards -> Energy):
+  add an electricity, gas or water meter with its cost, or replace the
+  sources and tracked devices wholesale. Reading also returns Home
+  Assistant's own warnings about the settings.
 - `list_dashboards` / `get_dashboard` / `set_dashboard` — read and edit
   dashboards (Settings -> Dashboards) over the WebSocket API.
   `set_dashboard` replaces a dashboard's whole config.

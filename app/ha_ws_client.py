@@ -228,6 +228,24 @@ class HAWebSocketClient:
                     break
             return {"completed": completed, "binds": binds, "reporting": reporting}
 
+    async def get_energy_prefs(self) -> dict:
+        """Return the Energy dashboard settings (Settings -> Dashboards ->
+        Energy): energy_sources (grid, solar, battery, gas, water) and the
+        individual devices tracked."""
+        return await self._call("energy/get_prefs")
+
+    async def save_energy_prefs(self, **prefs: Any) -> dict:
+        """Save Energy dashboard settings — the same call the HA UI's Energy
+        configuration page makes. Each key passed (energy_sources,
+        device_consumption, ...) replaces that whole list."""
+        return await self._call("energy/save_prefs", **prefs)
+
+    async def validate_energy(self) -> dict:
+        """Home Assistant's own check of the Energy dashboard settings: the
+        same warnings the Energy configuration page shows (wrong units,
+        statistics missing, and so on)."""
+        return await self._call("energy/validate")
+
     async def update_backup_config(self, **changes: Any) -> Any:
         """Update the automatic-backup settings — the same call the HA UI's
         backup settings page makes."""

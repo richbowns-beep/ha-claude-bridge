@@ -1094,6 +1094,146 @@ async def set_backup_config(
     }
 
 
+# ---- Energy dashboard -------------------------------------------------------
+
+
+def _energy_issues(validation: Any) -> list[dict]:
+    """Flatten energy/validate's nested lists into one list of problems."""
+    issues: list[dict] = []
+    if not isinstance(validation, dict):
+        return issues
+    for i, source in enumerate(validation.get("energy_sources") or []):
+        for issue in source or []:
+            issues.append({"where": f"energy_sources[{i}]", **issue})
+    for i, device in enumerate(validation.get("device_consumption") or []):
+        for issue in device or []:
+            issues.append({"where": f"device_consumption[{i}]", **issue})
+    return issues
+
+
+async def _energy_snapshot() -> dict:
+    ws = get_ws_client()
+    prefs = await ws.get_energy_prefs()
+    try:
+        issues = _energy_issues(await ws.validate_energy())
+    except HAWebSocketError as err:
+        issues = [{"where": "validate", "type": "error", "message": str(err)}]
+    return {"prefs": prefs, "issues": issues}
+
+
+@mcp.tool()
+async def get_energy_dashboard() -> dict:
+    """Read the Energy dashboard settings (Settings -> Dashboards -> Energy):
+    the electricity grid, solar, battery, gas and water sources with their
+    consumption and cost entities, and the individual devices tracked. Also
+    returns Home Assistant's own warnings about those settings (wrong units,
+    missing statistics, ...). Read-only."""
+    return await _energy_snapshot()
+
+
+_ENERGY_KINDS = {"electricity", "gas", "water"}
+
+
+@mcp.tool()
+async def set_energy_meter(
+    kind: str,
+    consumption_entity: str,
+    cost_entity: str | None = None,
+    price_per_unit: float | None = None,
+    price_entity: str | None = None,
+) -> dict:
+    """Add a meter to the Energy dashboard, or update it if it's already
+    there — the same as "Add consumption" under Electricity grid, or adding
+    gas or water consumption, in Settings -> Dashboards -> Energy. Other
+    sources and devices are left as they are. Confirm with the user first.
+
+    Give at most one way of costing it: an entity that tracks the total cost
+    (cost_entity), a fixed price (price_per_unit, in the currency per kWh or
+    per m³), or an entity holding the current price (price_entity). With
+    none, the dashboard shows usage without cost.
+
+    Args:
+        kind: "electricity" (grid consumption), "gas" or "water".
+        consumption_entity: a sensor that counts up usage, e.g.
+            "sensor.home_smart_electricity_meter_usage_today".
+        cost_entity: e.g. "sensor.home_smart_electricity_meter_cost_today".
+        price_per_unit: e.g. 0.23229 for 23.229p per kWh.
+        price_entity: e.g. "sensor.home_smart_electricity_meter_rate".
+    """
+    kind = kind.lower()
+    if kind not in _ENERGY_KINDS:
+        raise ValueError(f"kind must be one of {sorted(_ENERGY_KINDS)}")
+    if sum(x is not None for x in (cost_entity, price_per_unit, price_entity)) > 1:
+        raise ValueError("Give only one of cost_entity, price_per_unit or price_entity.")
+    cost = {
+        "stat_cost": cost_entity,
+        "entity_energy_price": price_entity,
+        "number_energy_price": price_per_unit,
+    }
+
+    ws = get_ws_client()
+    before = await ws.get_energy_prefs()
+    sources = [dict(s) for s in (before or {}).get("energy_sources") or []]
+
+    if kind == "electricity":
+        grid = next((s for s in sources if s.get("type") == "grid"), None)
+        if grid is None:
+            grid = {"type": "grid", "flow_from": [], "flow_to": [], "cost_adjustment_day": 0}
+            sources.append(grid)
+        flows = [dict(f) for f in grid.get("flow_from") or []]
+        entry = next((f for f in flows if f.get("stat_energy_from") == consumption_entity), None)
+        if entry is None:
+            entry = {"stat_energy_from": consumption_entity}
+            flows.append(entry)
+        entry.update(cost)
+        grid["flow_from"] = flows
+    else:
+        entry = next(
+            (s for s in sources if s.get("type") == kind and s.get("stat_energy_from") == consumption_entity),
+            None,
+        )
+        if entry is None:
+            entry = {"type": kind, "stat_energy_from": consumption_entity}
+            sources.append(entry)
+        entry.update(cost)
+
+    await ws.save_energy_prefs(energy_sources=sources)
+    after = await _energy_snapshot()
+    return {"kind": kind, "consumption_entity": consumption_entity, "before": before, **after}
+
+
+@mcp.tool()
+async def set_energy_dashboard(
+    energy_sources: list[dict] | None = None,
+    device_consumption: list[dict] | None = None,
+) -> dict:
+    """Replace the Energy dashboard's sources and/or tracked devices
+    wholesale, for changes set_energy_meter doesn't cover (removing a
+    source, solar, batteries, individual devices). Read the current
+    settings with get_energy_dashboard first, change only what was asked,
+    and pass back the whole list: whatever a list leaves out is removed.
+    Confirm with the user first.
+
+    Args:
+        energy_sources: the full energy_sources list, in the shape
+            get_energy_dashboard returns.
+        device_consumption: the full list of individual devices, e.g.
+            [{"stat_consumption": "sensor.desk_energy"}].
+    """
+    prefs: dict[str, Any] = {}
+    if energy_sources is not None:
+        prefs["energy_sources"] = energy_sources
+    if device_consumption is not None:
+        prefs["device_consumption"] = device_consumption
+    if not prefs:
+        raise ValueError("Nothing to change: pass energy_sources and/or device_consumption.")
+    ws = get_ws_client()
+    before = await ws.get_energy_prefs()
+    await ws.save_energy_prefs(**prefs)
+    after = await _energy_snapshot()
+    return {"changed": sorted(prefs), "before": before, **after}
+
+
 # ---- Home Assistant updates (via the Unraid host) ------------------------
 #
 # Home Assistant runs as a Docker container on Unraid, so it can't update
