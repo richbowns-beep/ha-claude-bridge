@@ -21,7 +21,7 @@ from mcp.server.fastmcp import FastMCP
 from .auth import protect
 from .ha_client import HAClient
 from .ha_ws_client import HAWebSocketClient, HAWebSocketError
-from . import unraid_actions, unraid_auto_update, unraid_tools
+from . import glow_import, unraid_actions, unraid_auto_update, unraid_tools
 
 WEEKDAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
@@ -1349,6 +1349,7 @@ unraid_actions.register(mcp)
 
 app = mcp.streamable_http_app()
 unraid_auto_update.install(app, get_client, mcp)
+glow_import.install(app, get_client, get_ws_client, mcp)
 app = protect(app)
 
 

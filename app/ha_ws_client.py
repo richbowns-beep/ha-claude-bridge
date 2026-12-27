@@ -259,6 +259,30 @@ class HAWebSocketClient:
         statistics missing, and so on)."""
         return await self._call("energy/validate")
 
+    async def get_statistics(
+        self, statistic_id: str, start: Any, end: Any, period: str, types: list[str]
+    ) -> list[dict]:
+        """One statistic's rows (oldest first; `start` in ms) between two
+        datetimes, or up to now if `end` is None."""
+        kwargs: dict[str, Any] = {} if end is None else {"end_time": end.isoformat()}
+        result = await self._call(
+            "recorder/statistics_during_period",
+            start_time=start.isoformat(),
+            statistic_ids=[statistic_id],
+            period=period,
+            types=types,
+            **kwargs,
+        )
+        return (result or {}).get(statistic_id) or []
+
+    async def import_statistics(self, metadata: dict, stats: list[dict]) -> None:
+        """Write hourly long-term statistics (e.g. past energy use). Rows for
+        hours already stored are replaced."""
+        for i in range(0, len(stats), 1000):
+            await self._call(
+                "recorder/import_statistics", metadata=metadata, stats=stats[i : i + 1000]
+            )
+
     async def update_backup_config(self, **changes: Any) -> Any:
         """Update the automatic-backup settings — the same call the HA UI's
         backup settings page makes."""
