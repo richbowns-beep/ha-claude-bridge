@@ -18,6 +18,11 @@ IMAGE=ha-claude-bridge:latest
 
 cd "$(dirname "$(readlink -f "$0")")"
 
+# Does a container's log contain this text? Reads the whole log: with
+# "pipefail", `docker logs | grep -q` can report failure on a match, because
+# grep stops reading early and docker logs dies of a broken pipe.
+log_has() { docker logs "$1" 2>&1 | grep "$2" >/dev/null; }
+
 step() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -49,7 +54,7 @@ docker run -d --name "$BRIDGE" --restart unless-stopped \
 
 printf 'Waiting for the bridge to start'
 for _ in $(seq 1 180); do
-    if docker logs "$BRIDGE" 2>&1 | grep -q "Application startup complete"; then
+    if log_has "$BRIDGE" "Application startup complete"; then
         printf ' ok\n'; break
     fi
     if [ "$(docker inspect "$BRIDGE" --format '{{.State.Running}}')" != "true" ]; then
@@ -58,7 +63,7 @@ for _ in $(seq 1 180); do
     fi
     printf '.'; sleep 1
 done
-docker logs "$BRIDGE" 2>&1 | grep -q "Application startup complete" \
+log_has "$BRIDGE" "Application startup complete" \
     || { printf '\n'; docker logs --tail 30 "$BRIDGE"; fail "The bridge didn't finish starting within 3 minutes (log above)."; }
 
 if [ -n "$tunnel_image" ]; then
@@ -71,7 +76,7 @@ if [ -n "$tunnel_image" ]; then
     printf 'Waiting for the tunnel to connect'
     connected=""
     for _ in $(seq 1 45); do
-        if docker logs "$TUNNEL" 2>&1 | grep -q "Registered tunnel connection"; then
+        if log_has "$TUNNEL" "Registered tunnel connection"; then
             connected=yes; printf ' ok\n'; break
         fi
         printf '.'; sleep 1
