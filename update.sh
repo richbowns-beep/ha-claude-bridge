@@ -48,7 +48,7 @@ docker run -d --name "$BRIDGE" --restart unless-stopped \
     --env-file .env -p 8000:8000 "$IMAGE" >/dev/null
 
 printf 'Waiting for the bridge to start'
-for _ in $(seq 1 30); do
+for _ in $(seq 1 180); do
     if docker logs "$BRIDGE" 2>&1 | grep -q "Application startup complete"; then
         printf ' ok\n'; break
     fi
@@ -59,7 +59,7 @@ for _ in $(seq 1 30); do
     printf '.'; sleep 1
 done
 docker logs "$BRIDGE" 2>&1 | grep -q "Application startup complete" \
-    || { printf '\n'; docker logs --tail 30 "$BRIDGE"; fail "The bridge didn't finish starting within 30s (log above)."; }
+    || { printf '\n'; docker logs --tail 30 "$BRIDGE"; fail "The bridge didn't finish starting within 3 minutes (log above)."; }
 
 if [ -n "$tunnel_image" ]; then
     step "Recreating the tunnel container on the new bridge"
