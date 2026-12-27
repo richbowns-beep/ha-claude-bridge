@@ -231,8 +231,15 @@ class HAWebSocketClient:
     async def get_energy_prefs(self) -> dict:
         """Return the Energy dashboard settings (Settings -> Dashboards ->
         Energy): energy_sources (grid, solar, battery, gas, water) and the
-        individual devices tracked."""
-        return await self._call("energy/get_prefs")
+        individual devices tracked. A Home Assistant whose Energy dashboard
+        has never been set up answers "No prefs"; that is returned as empty
+        settings rather than an error, so the first meter can be added."""
+        try:
+            return await self._call("energy/get_prefs")
+        except HAWebSocketError as err:
+            if "No prefs" not in str(err):
+                raise
+            return {"energy_sources": [], "device_consumption": []}
 
     async def save_energy_prefs(self, **prefs: Any) -> dict:
         """Save Energy dashboard settings — the same call the HA UI's Energy
