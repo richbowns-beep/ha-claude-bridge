@@ -1175,27 +1175,20 @@ async def set_energy_meter(
     before = await ws.get_energy_prefs()
     sources = [dict(s) for s in (before or {}).get("energy_sources") or []]
 
-    if kind == "electricity":
-        grid = next((s for s in sources if s.get("type") == "grid"), None)
-        if grid is None:
-            grid = {"type": "grid", "flow_from": [], "flow_to": [], "cost_adjustment_day": 0}
-            sources.append(grid)
-        flows = [dict(f) for f in grid.get("flow_from") or []]
-        entry = next((f for f in flows if f.get("stat_energy_from") == consumption_entity), None)
-        if entry is None:
-            entry = {"stat_energy_from": consumption_entity}
-            flows.append(entry)
-        entry.update(cost)
-        grid["flow_from"] = flows
-    else:
-        entry = next(
-            (s for s in sources if s.get("type") == kind and s.get("stat_energy_from") == consumption_entity),
-            None,
-        )
-        if entry is None:
-            entry = {"type": kind, "stat_energy_from": consumption_entity}
-            sources.append(entry)
-        entry.update(cost)
+    # Home Assistant 2026.x keeps one grid source per meter, with the
+    # consumption sensor directly on it (older versions nested meters in
+    # flow_from/flow_to, which 2026.12 rejects).
+    source_type = "grid" if kind == "electricity" else kind
+    entry = next(
+        (s for s in sources if s.get("type") == source_type and s.get("stat_energy_from") == consumption_entity),
+        None,
+    )
+    if entry is None:
+        entry = {"type": source_type, "stat_energy_from": consumption_entity}
+        if source_type == "grid":
+            entry["cost_adjustment_day"] = 0
+        sources.append(entry)
+    entry.update(cost)
 
     await ws.save_energy_prefs(energy_sources=sources)
     after = await _energy_snapshot()
