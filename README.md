@@ -113,6 +113,17 @@ built locally, so `update.sh` updates it). Set
 
 See [Set up Unraid access](#set-up-unraid-access-optional) to switch these on.
 
+### Sonarr and Radarr tools (optional)
+
+- `arr_status` — checks the bridge can reach both apps, and which folder and
+  quality profile new titles would get. Read-only.
+- `arr_send_watchlist` — adds series to Sonarr and films to Radarr. By
+  default it's a dry run that only shows what each title matched. It adds a
+  title only on a clear match of name and year, skips ones already in the
+  library, and doesn't start searching for downloads unless asked to.
+
+See [Set up Sonarr and Radarr](#set-up-sonarr-and-radarr-optional).
+
 Every write tool applies immediately to your real devices — there's no
 staging/approval step inside the bridge itself. Claude has been instructed
 to describe what it's about to do and check with you first, but you're
@@ -382,6 +393,23 @@ energy was used (`glow:electricity_consumption`, `glow:electricity_cost`,
 2. Ask Claude to check `glow_import_status`, then to point the Energy
    dashboard at the `glow:` statistics **instead of** the "today" sensors
    (using both would count everything twice).
+
+## Set up Sonarr and Radarr (optional)
+
+1. On the Unraid server, open the terminal and run:
+
+   ```
+   bash /mnt/user/appdata/ha-claude-bridge/arr-setup.sh
+   ```
+
+   It finds both apps' addresses and API keys on the server, checks they
+   work, saves them in `.env` and restarts the bridge. The keys are never
+   shown. `arr-setup.sh --remove` takes them out again.
+2. Ask Claude to check Sonarr and Radarr (`arr_status`).
+
+To do it by hand instead, fill in the Sonarr and Radarr lines from
+`.env.example` in `.env` (use the server's LAN IP, not `localhost`), then
+run `update.sh`. The keys stay in `.env`; no tool returns them.
 
 ## 5. Add it to Claude as a custom connector
 

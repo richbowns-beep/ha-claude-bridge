@@ -21,7 +21,7 @@ from mcp.server.fastmcp import FastMCP
 from .auth import protect
 from .ha_client import HAClient
 from .ha_ws_client import HAWebSocketClient, HAWebSocketError
-from . import glow_import, unraid_actions, unraid_auto_update, unraid_tools
+from . import arr_tools, glow_import, unraid_actions, unraid_auto_update, unraid_tools
 
 WEEKDAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
@@ -48,7 +48,10 @@ mcp = FastMCP(
         "server: name the containers and get Rich's explicit yes before "
         "calling them. Other fixes that need the server changed (starting "
         "a parity check, say): say what you'd do and offer to add that "
-        "tool to the bridge rather than guessing."
+        "tool to the bridge rather than guessing. "
+        "The arr_* tools add titles to Sonarr (series) and Radarr (films): "
+        "always do a dry run first, show Rich what each title matched, and "
+        "get his explicit yes before adding anything."
     ),
     host="0.0.0.0",
     port=int(os.environ.get("PORT", "8000")),
@@ -1346,6 +1349,7 @@ async def get_error_log(search: str | None = None, limit: int = 20) -> list[dict
 
 unraid_tools.register(mcp)
 unraid_actions.register(mcp)
+arr_tools.register(mcp)
 
 app = mcp.streamable_http_app()
 unraid_auto_update.install(app, get_client, mcp)
