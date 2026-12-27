@@ -363,6 +363,26 @@ Its log is `/var/log/ha-claude-bridge-update.log`, with the bridge's own.
 The thresholds the health check uses for disk temperatures, parity check
 age and memory are in `.env.example`.
 
+## Late smart meter readings (optional)
+
+If your meter readings reach the Bright app late, the Glow integration's
+"today" sensors stay near zero and the Energy dashboard misses the real
+figures. The bridge can read the last 10 days from Glow every two hours and
+write them into Home Assistant's long-term statistics against the hour the
+energy was used (`glow:electricity_consumption`, `glow:electricity_cost`,
+`glow:gas_consumption`, `glow:gas_cost`). The first run goes back 90 days.
+
+1. On the Unraid server, run:
+
+   ```
+   bash /mnt/user/appdata/ha-claude-bridge/glow-setup.sh
+   ```
+
+   It asks for your Bright app login, saves it in `.env` and restarts the bridge.
+2. Ask Claude to check `glow_import_status`, then to point the Energy
+   dashboard at the `glow:` statistics **instead of** the "today" sensors
+   (using both would count everything twice).
+
 ## 5. Add it to Claude as a custom connector
 
 In Claude's connector settings, add a custom connector with your public URL,
