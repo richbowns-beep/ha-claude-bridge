@@ -18,7 +18,12 @@ import websockets
 
 
 class HAWebSocketError(RuntimeError):
-    """Raised when Home Assistant's WebSocket API returns an error."""
+    """Raised when Home Assistant's WebSocket API returns an error. `code` is
+    Home Assistant's own error code (e.g. "not_found"), if it gave one."""
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class HAWebSocketClient:
@@ -51,7 +56,8 @@ class HAWebSocketClient:
                     error = resp.get("error") or {}
                     detail = error.get("message") if isinstance(error, dict) else None
                     raise HAWebSocketError(
-                        f"{msg_type} failed: {detail}" if detail else f"{msg_type} -> {error}"
+                        f"{msg_type} failed: {detail}" if detail else f"{msg_type} -> {error}",
+                        code=error.get("code") if isinstance(error, dict) else None,
                     )
                 return resp.get("result")
 
@@ -231,8 +237,15 @@ class HAWebSocketClient:
     async def get_energy_prefs(self) -> dict:
         """Return the Energy dashboard settings (Settings -> Dashboards ->
         Energy): energy_sources (grid, solar, battery, gas, water) and the
-        individual devices tracked."""
-        return await self._call("energy/get_prefs")
+        individual devices tracked. Until the dashboard is first set up, Home
+        Assistant answers with a not_found error ("No prefs"); return empty
+        settings then, so it can be read and set up from here."""
+        try:
+            return await self._call("energy/get_prefs")
+        except HAWebSocketError as err:
+            if err.code != "not_found":
+                raise
+            return {"energy_sources": [], "device_consumption": []}
 
     async def save_energy_prefs(self, **prefs: Any) -> dict:
         """Save Energy dashboard settings — the same call the HA UI's Energy
