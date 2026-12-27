@@ -1192,6 +1192,17 @@ async def set_energy_meter(
     )
     if entry is None:
         entry = {"type": source_type, "stat_energy_from": consumption_entity}
+        if source_type == "grid":
+            # The full set of keys energy/get_prefs returns for a grid source;
+            # export (stat_energy_to) is left unset.
+            entry.update(
+                {
+                    "stat_energy_to": None,
+                    "stat_compensation": None,
+                    "entity_energy_price_export": None,
+                    "number_energy_price_export": None,
+                }
+            )
         sources.append(entry)
     entry.update(cost)
 
