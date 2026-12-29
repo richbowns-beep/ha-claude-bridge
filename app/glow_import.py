@@ -152,15 +152,16 @@ class GlowImporter:
             await glow.sign_in()
             resources = await glow.resources()
             for fuel in FUELS:
-                usage_id = resources.get(f"{fuel}.consumption")
-                if usage_id is None:
+                candidates = [r for r in resources if r["classifier"] == f"{fuel}.consumption"]
+                if not candidates:
                     result["meters"][fuel] = {"note": "Glow lists no such meter."}
                     continue
                 note = None
-                try:
-                    await glow.catch_up(usage_id)
-                except GlowError as exc:  # the readings Glow already has are still worth importing
-                    note = f"Glow couldn't fetch newer readings: {exc}"
+                for cand in candidates:
+                    try:
+                        await glow.catch_up(cand["id"])
+                    except GlowError as exc:  # the readings Glow already has are still worth importing
+                        note = f"Glow couldn't fetch newer readings: {exc}"
 
                 start = from_days(days or usual)
                 stat_id = f"glow:{fuel}_consumption"
@@ -169,7 +170,11 @@ class GlowImporter:
                 )
                 base, stored = await self._stored(stat_id, start)
 
-                usage = merge(await glow.hourly(usage_id, start, end), stored)
+                # With more than one meter of this kind on the account, use
+                # the one with the most recent reading: the others are old
+                # entries that stopped reporting.
+                fresh, chosen = await _freshest(glow, candidates, start, end)
+                usage = merge(fresh, stored)
                 until = last_used(usage)
                 stats = rows(usage, base, until)
                 if stats:
@@ -181,8 +186,19 @@ class GlowImporter:
                     "latest_reading": until.astimezone(tz).isoformat(timespec="minutes") if until else None,
                     "kwh_by_day": _by_day(usage, tz, until),
                 }
+                if len(candidates) > 1:
+                    meter["meters_on_account"] = len(candidates)
+                    meter["using"] = chosen["entity_name"] or chosen["entity"]
 
-                cost_id = resources.get(f"{fuel}.consumption.cost")
+                cost_id = next(
+                    (
+                        r["id"]
+                        for r in resources
+                        if r["classifier"] == f"{fuel}.consumption.cost"
+                        and (r["entity"] == chosen["entity"] or len(candidates) == 1)
+                    ),
+                    None,
+                )
                 if cost_id and until:
                     cost_stat = f"glow:{fuel}_cost"
                     cost_base, cost_stored = await self._stored(cost_stat, start)
@@ -202,6 +218,19 @@ class GlowImporter:
             if _enabled() and glow_configured():
                 await self.run()
             await asyncio.sleep(_setting("GLOW_IMPORT_MINUTES", 120, 30, 1440) * 60)
+
+
+async def _freshest(glow: GlowClient, candidates: list[dict], start: datetime, end: datetime):
+    """(hourly readings, resource) for the candidate whose latest non-zero
+    reading is newest; the first listed wins a tie."""
+    best: tuple[dict, dict] | None = None
+    best_at: datetime | None = None
+    for cand in candidates:
+        values = await glow.hourly(cand["id"], start, end)
+        at = last_used(values)
+        if best is None or (at is not None and (best_at is None or at > best_at)):
+            best, best_at = (values, cand), at
+    return best
 
 
 def _by_day(values: dict[datetime, float], tz: tzinfo, until: datetime | None) -> dict[str, float]:

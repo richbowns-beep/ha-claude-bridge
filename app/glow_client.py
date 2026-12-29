@@ -61,13 +61,24 @@ class GlowClient:
             raise GlowError("Glow didn't accept the username or password.")
         self._http.headers["token"] = body["token"]
 
-    async def resources(self) -> dict[str, str]:
-        """{classifier: resource id}, e.g. "gas.consumption.cost": "..."."""
-        found: dict[str, str] = {}
+    async def resources(self) -> list[dict[str, str]]:
+        """Every resource on the account, in Glow's order: [{"entity":
+        virtual entity id, "entity_name": its name, "classifier": e.g.
+        "gas.consumption.cost", "id": resource id}]. An account can hold more
+        than one meter of a kind (e.g. an old entry left behind when a meter
+        was re-registered), so callers must not assume one per classifier."""
+        found: list[dict[str, str]] = []
         for entity in await self._json("GET", "/virtualentity"):
             body = await self._json("GET", f"/virtualentity/{entity['veId']}/resources")
             for res in body.get("resources") or []:
-                found.setdefault(res.get("classifier", ""), res["resourceId"])
+                found.append(
+                    {
+                        "entity": entity["veId"],
+                        "entity_name": entity.get("name") or "",
+                        "classifier": res.get("classifier", ""),
+                        "id": res["resourceId"],
+                    }
+                )
         return found
 
     async def catch_up(self, resource_id: str) -> None:
